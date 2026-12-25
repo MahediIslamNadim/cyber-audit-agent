@@ -132,7 +132,7 @@ async def health_check():
 async def login_page(request: Request):
     if get_optional_user(request):
         return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
-    return templates.TemplateResponse("login.html", {"request": request})
+    return templates.TemplateResponse(request=request, name="login.html")
 
 
 @app.get("/")
@@ -140,7 +140,7 @@ async def dashboard(request: Request):
     user = get_optional_user(request)
     if not user:
         return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
-    return templates.TemplateResponse("index.html", {"request": request, "user": user})
+    return templates.TemplateResponse(request=request, name="index.html", context={"user": user})
 
 
 @app.get("/setup")
@@ -148,7 +148,7 @@ async def setup_page(request: Request):
     user = get_optional_user(request)
     if not user:
         return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
-    return templates.TemplateResponse("setup.html", {"request": request, "user": user})
+    return templates.TemplateResponse(request=request, name="setup.html", context={"user": user})
 
 
 # --- Authentication Endpoints ---

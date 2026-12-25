@@ -3,7 +3,7 @@ import re
 import json
 import inspect
 import logging
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union, get_args, get_origin
 import httpx
 from dotenv import load_dotenv
 from event_bus import event_bus
@@ -31,6 +31,8 @@ def _summarize_tool_result(result: object) -> str:
             return f"{result.get('count', 0)} learned pattern matches ({result.get('patterns_checked', 0)} checked)"
         if "matches" in result and "rules_checked" in result:
             return f"{result.get('match_count', 0)} YAML rule matches ({result.get('rules_checked', 0)} checked)"
+        if "vulnerable_count" in result:
+            return f"{result['vulnerable_count']} CVEs across {result.get('packages_checked', 0)} packages"
         if "lines_returned" in result:
             return f"read {result['lines_returned']} lines from {result.get('log_type', 'log')}"
         if "file" in result and "content" in result:
@@ -41,16 +43,21 @@ def _summarize_tool_result(result: object) -> str:
 
 
 def _python_type_to_json_type(annotation: Any) -> str:
-    if annotation in (int,):
-        return "integer"
-    if annotation in (float,):
-        return "number"
-    if annotation in (bool,):
-        return "boolean"
-    if str(annotation).startswith("typing.List") or annotation in (list,):
+    origin = get_origin(annotation)
+    if origin is Union:
+        non_none = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if non_none:
+            return _python_type_to_json_type(non_none[0])
+    if origin in (list, tuple, set) or annotation in (list,):
         return "array"
-    if str(annotation).startswith("typing.Dict") or annotation in (dict,):
+    if origin is dict or annotation in (dict,):
         return "object"
+    if annotation is bool:
+        return "boolean"
+    if annotation is int:
+        return "integer"
+    if annotation is float:
+        return "number"
     return "string"
 
 

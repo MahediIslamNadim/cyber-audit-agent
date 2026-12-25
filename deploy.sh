@@ -39,9 +39,10 @@ sudo -u "${APP_USER}" bash -c "
 if [ ! -f "${APP_DIR}/.env" ]; then
   JWT_SECRET="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
   ADMIN_PASS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(12))')"
-  sudo -u "${APP_USER}" cp "${APP_DIR}/.env.example" "${APP_DIR}/.env"
+  cp "${APP_DIR}/.env.example" "${APP_DIR}/.env"
   sed -i "s|change_this_to_a_long_random_64_char_secret_key|${JWT_SECRET}|g" "${APP_DIR}/.env"
   sed -i "s|ChangeMeStrongPass!123|${ADMIN_PASS}|g" "${APP_DIR}/.env"
+  chown "${APP_USER}:${APP_USER}" "${APP_DIR}/.env"
   chmod 600 "${APP_DIR}/.env"
   echo ">>> Generated initial Admin Password (user: admin): ${ADMIN_PASS}"
 fi
@@ -62,13 +63,11 @@ After=network.target
 User=${APP_USER}
 Group=${APP_USER}
 WorkingDirectory=${APP_DIR}
-Environment="PATH=${APP_DIR}/venv/bin"
+Environment="PATH=${APP_DIR}/venv/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart=${APP_DIR}/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
 Restart=always
 RestartSec=5
-NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
 
 [Install]
 WantedBy=multi-user.target
