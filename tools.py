@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any, List
 from database import get_regex_patterns
+from rule_engine import rule_engine
 from tool_installer import (
     ensure_tool_installed,
     run_security_tool,
@@ -126,6 +127,32 @@ def scan_with_learned_patterns(relative_path: str) -> Dict[str, Any]:
     }
 
 
+def scan_with_yaml_rules(relative_path: str) -> Dict[str, Any]:
+    """Scan a code file against all active custom YAML security rules in RULES_DIR."""
+    file_data = read_code_file(relative_path)
+    if "error" in file_data:
+        return file_data
+    return rule_engine.scan_code_content(relative_path, file_data["content"])
+
+
+def list_custom_rules() -> Dict[str, Any]:
+    """List active custom YAML security rules loaded by the Rule Engine."""
+    rules = rule_engine.list_rules_public()
+    return {
+        "total_rules": len(rules),
+        "rules": [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "severity": r["severity"],
+                "target_type": r["target_type"],
+                "enabled": r["enabled"],
+            }
+            for r in rules
+        ],
+    }
+
+
 def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]:
     """Read the last N lines of whitelisted Ubuntu server logs (auth, nginx_error, nginx_access)."""
     allowed_logs = {
@@ -156,6 +183,14 @@ def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]
         return {"log_type": log_type, "error": f"Permission denied reading {log_path}. Add user to 'adm' group."}
 
 
+def scan_logs_with_yaml_rules(log_type: str = "auth", lines: int = 80) -> Dict[str, Any]:
+    """Scan recent Ubuntu server logs against all active YAML log-detection rules."""
+    log_data = check_server_logs(log_type=log_type, lines=lines)
+    if "error" in log_data or "content" not in log_data:
+        return log_data
+    return rule_engine.scan_log_content(log_type, log_data["content"])
+
+
 def check_open_ports() -> Dict[str, Any]:
     """Inspect listening TCP/UDP sockets on the local VPS using ss -tuln (auto-installs iproute2 if missing)."""
     return run_security_tool("ss", ["-tuln"])
@@ -177,12 +212,14 @@ def check_top_processes() -> Dict[str, Any]:
         return {"error": f"Could not inspect processes: {exc}"}
 
 
-# Scoped tool registries per specialized agent (with autonomous auto-install support)
+# Scoped tool registries per specialized agent (with YAML Rule Engine + Auto-Installer)
 CODE_AUDIT_TOOLS = [
     list_audit_files,
     read_code_file,
+    scan_with_yaml_rules,
     scan_file_for_secrets,
     scan_with_learned_patterns,
+    list_custom_rules,
     list_available_tools,
     ensure_tool_installed,
     run_security_tool,
@@ -190,8 +227,10 @@ CODE_AUDIT_TOOLS = [
 
 SERVER_MONITOR_TOOLS = [
     check_server_logs,
+    scan_logs_with_yaml_rules,
     check_open_ports,
     check_top_processes,
+    list_custom_rules,
     list_available_tools,
     ensure_tool_installed,
     run_security_tool,

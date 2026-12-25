@@ -1,0 +1,39 @@
+rules:
+  - id: LOG-SSH-BRUTEFORCE
+    name: SSH Authentication Failure / Brute-Force Probe
+    category: ServerSecurity
+    severity: MEDIUM
+    target_type: log
+    extensions: []
+    enabled: true
+    patterns:
+      - "Failed password for (invalid user )?\\S+ from [0-9a-fA-F:.]+"
+      - "Invalid user \\S+ from [0-9a-fA-F:.]+"
+    description: Repeated SSH failed login attempts indicate credential stuffing or brute-force scanning.
+    remediation: Enforce SSH key-only authentication, disable root SSH login, and enable Fail2Ban or UFW rate limits.
+
+  - id: LOG-SUDO-AUTH-FAIL
+    name: Sudo Privilege Escalation Failure
+    category: ServerSecurity
+    severity: HIGH
+    target_type: log
+    extensions: []
+    enabled: true
+    patterns:
+      - "sudo:.*authentication failure"
+      - "user NOT in sudoers"
+    description: Failed sudo attempts or unauthorized sudoers usage may indicate local privilege escalation attempts.
+    remediation: Audit the offending local account and verify /etc/sudoers permissions immediately.
+
+  - id: LOG-WEB-ATTACK-PROBE
+    name: Web Server Traversal or Injection Probe
+    category: ServerSecurity
+    severity: MEDIUM
+    target_type: log
+    extensions: []
+    enabled: true
+    patterns:
+      - "(\\.\\./|%2e%2e%2f|/etc/passwd)"
+      - "(?i)(UNION(\\+|%20)SELECT|wp-login\\.php|\\.env\\s+HTTP/)"
+    description: Incoming HTTP requests probing for path traversal, SQL injection, or exposed .env files.
+    remediation: Block sensitive dotfiles in Nginx, keep WAF/rate limiting enabled, and verify no sensitive files are public.

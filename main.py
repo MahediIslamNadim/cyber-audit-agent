@@ -1,6 +1,7 @@
 import os
 import asyncio
 from contextlib import asynccontextmanager
+from typing import List, Optional
 from pydantic import BaseModel
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import RedirectResponse
@@ -32,6 +33,7 @@ from auth import (
     verify_websocket_auth,
 )
 from event_bus import event_bus
+from rule_engine import rule_engine
 from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
@@ -48,11 +50,25 @@ class ChangePasswordPayload(BaseModel):
     new_password: str
 
 
+class CustomRulePayload(BaseModel):
+    id: str
+    name: str
+    category: str = "Custom"
+    severity: str = "MEDIUM"
+    target_type: str = "code"
+    extensions: Optional[List[str]] = None
+    patterns: List[str]
+    description: str = ""
+    remediation: str = ""
+    filename: str = "custom_rules.yaml"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     bootstrap_admin_user()
     event_bus.set_loop(asyncio.get_running_loop())
+    rule_engine.reload()
     if os.getenv("AUTO_START", "true").lower() == "true":
         orchestrator.start()
     yield
@@ -166,6 +182,42 @@ async def api_change_password(
     return {"status": "password_updated"}
 
 
+# --- Protected YAML Rule Engine Endpoints (Phase 4) ---
+
+@app.get("/api/rules")
+async def api_list_rules(user: dict = Depends(require_auth)):
+    rules = rule_engine.list_rules_public()
+    return {
+        "total": len(rules),
+        "errors": rule_engine.load_errors,
+        "rules": rules,
+    }
+
+
+@app.post("/api/rules/reload")
+async def api_reload_rules(request: Request, user: dict = Depends(require_auth)):
+    info = rule_engine.reload()
+    log_auth_event(user["username"], "rules:reload", get_client_ip(request), "ok")
+    return info
+
+
+@app.post("/api/rules/create")
+async def api_create_rule(
+    payload: CustomRulePayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        result = rule_engine.add_rule(
+            rule_data=payload.model_dump(exclude={"filename"}),
+            filename=payload.filename,
+        )
+        log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
 # --- Protected Agent Control & Telemetry Endpoints ---
 
 @app.post("/api/start")
@@ -202,6 +254,7 @@ async def list_audit_logs(user: dict = Depends(require_auth)):
 @app.get("/api/status")
 async def get_status(user: dict = Depends(require_auth)):
     patterns = get_learned_patterns(limit=25)
+    rules = rule_engine.list_rules_public()
     return {
         "user": user,
         "state": orchestrator.state,
@@ -212,6 +265,8 @@ async def get_status(user: dict = Depends(require_auth)):
         "agents": orchestrator.agent_statuses,
         "patterns": patterns,
         "patterns_count": len(patterns),
+        "rules": rules,
+        "rules_count": len(rules),
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }

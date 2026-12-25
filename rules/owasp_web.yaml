@@ -1,0 +1,94 @@
+rules:
+  - id: OWASP-PY-CMD-INJ
+    name: Python Shell Command Injection
+    category: OWASP-Injection
+    severity: HIGH
+    target_type: code
+    extensions: [".py"]
+    enabled: true
+    patterns:
+      - "subprocess\\.(run|Popen|call|check_output)\\([^\\n]*shell\\s*=\\s*True"
+      - "\\bos\\.system\\s*\\("
+      - "\\bos\\.popen\\s*\\("
+    description: Detects shell=True or os.system/os.popen calls that can lead to OS command injection.
+    remediation: Pass arguments as a list with shell=False and strictly validate user inputs.
+
+  - id: OWASP-DYNAMIC-EVAL
+    name: Unsafe Dynamic Code Execution (eval/exec)
+    category: OWASP-Injection
+    severity: HIGH
+    target_type: code
+    extensions: [".py", ".js", ".ts", ".php"]
+    enabled: true
+    patterns:
+      - "(?<!\\.)\\b(eval|exec)\\s*\\("
+      - "new\\s+Function\\s*\\("
+    description: Dynamic code evaluation can execute arbitrary attacker-controlled code.
+    remediation: Replace eval/exec with safe parsers (e.g., ast.literal_eval or JSON.parse).
+
+  - id: OWASP-SQLI-CONCAT
+    name: Potential SQL Injection via String Formatting
+    category: OWASP-Injection
+    severity: HIGH
+    target_type: code
+    extensions: [".py", ".js", ".ts", ".php"]
+    enabled: true
+    patterns:
+      - "(?i)(SELECT|INSERT|UPDATE|DELETE)\\s+[^\\n]*(%s|\\{\\w*\\}|'\\s*\\+|\"\\s*\\+|\\$\\w+)"
+      - "(?i)execute\\s*\\(\\s*f['\"](SELECT|INSERT|UPDATE|DELETE)"
+    description: SQL queries built with f-strings, string concatenation, or raw variable interpolation.
+    remediation: Use parameterized queries / prepared statements with bind placeholders.
+
+  - id: OWASP-UNSAFE-DESERIALIZE
+    name: Unsafe Deserialization (pickle / yaml.load)
+    category: OWASP-Deserialization
+    severity: HIGH
+    target_type: code
+    extensions: [".py"]
+    enabled: true
+    patterns:
+      - "\\bpickle\\.(loads|load)\\s*\\("
+      - "\\byaml\\.load\\s*\\((?![^\\n]*SafeLoader)"
+    description: Deserializing untrusted data with pickle or unsafe yaml.load allows remote code execution.
+    remediation: Use json.loads or yaml.safe_load instead.
+
+  - id: OWASP-XSS-DOM
+    name: Potential DOM XSS Sink
+    category: OWASP-XSS
+    severity: MEDIUM
+    target_type: code
+    extensions: [".js", ".ts", ".html"]
+    enabled: true
+    patterns:
+      - "\\.innerHTML\\s*="
+      - "document\\.write\\s*\\("
+      - "dangerouslySetInnerHTML"
+    description: Writing unescaped strings directly into DOM sinks can lead to Cross-Site Scripting (XSS).
+    remediation: Use textContent or sanitize HTML with DOMPurify before rendering.
+
+  - id: OWASP-WEAK-CRYPTO
+    name: Weak Cryptographic Hash (MD5 / SHA1)
+    category: OWASP-Crypto
+    severity: MEDIUM
+    target_type: code
+    extensions: [".py", ".js", ".ts", ".php"]
+    enabled: true
+    patterns:
+      - "hashlib\\.(md5|sha1)\\s*\\("
+      - "createHash\\s*\\(\\s*['\"](md5|sha1)['\"]\\s*\\)"
+      - "\\bmd5\\s*\\("
+    description: MD5 and SHA1 are cryptographically broken and unsuitable for passwords or integrity checks.
+    remediation: Use PBKDF2, Argon2, bcrypt for passwords and SHA-256/SHA-3 for general hashing.
+
+  - id: OWASP-DEBUG-ENABLED
+    name: Debug Mode Enabled in Production Code
+    category: Misconfiguration
+    severity: LOW
+    target_type: code
+    extensions: [".py", ".js", ".ts", ".yml", ".yaml", ".conf"]
+    enabled: true
+    patterns:
+      - "(?i)\\bDEBUG\\s*=\\s*True\\b"
+      - "app\\.run\\([^\\n]*debug\\s*=\\s*True"
+    description: Running web apps with debug mode enabled can expose stack traces and interactive debuggers.
+    remediation: Disable debug mode in production and control it via environment variables.
