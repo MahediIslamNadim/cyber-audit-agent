@@ -60,6 +60,23 @@ def init_db() -> None:
         )
     """)
 
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pending_actions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            iteration INTEGER NOT NULL DEFAULT 0,
+            action_type TEXT NOT NULL,
+            target TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'HIGH',
+            proposed_by TEXT NOT NULL DEFAULT 'ServerMonitorAgent',
+            status TEXT NOT NULL DEFAULT 'pending',
+            decided_by TEXT DEFAULT '',
+            execution_output TEXT DEFAULT '',
+            created_at TEXT NOT NULL,
+            decided_at TEXT DEFAULT ''
+        )
+    """)
+
     # Safe schema migrations for existing SQLite databases
     cursor.execute("PRAGMA table_info(findings)")
     existing_cols = {row[1] for row in cursor.fetchall()}
@@ -302,3 +319,106 @@ def get_recent_auth_logs(limit: int = 20) -> List[Dict]:
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return rows
+
+
+# --- Human-in-the-Loop Pending Actions (Phase 5) ---
+
+def create_pending_action(
+    action_type: str,
+    target: str,
+    reason: str,
+    severity: str = "HIGH",
+    proposed_by: str = "ServerMonitorAgent",
+    iteration: int = 0,
+) -> Optional[int]:
+    """Creates a pending approval action unless an identical pending one already exists."""
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT id FROM pending_actions
+        WHERE action_type = ? AND target = ? AND status = 'pending'
+        """,
+        (action_type, target),
+    )
+    if cursor.fetchone():
+        conn.close()
+        return None
+
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cursor.execute(
+        """
+        INSERT INTO pending_actions (
+            iteration, action_type, target, reason, severity, proposed_by,
+            status, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+        """,
+        (
+            iteration,
+            action_type[:40],
+            target[:120],
+            reason[:600],
+            severity.upper()[:16],
+            proposed_by[:60],
+            now,
+        ),
+    )
+    action_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return int(action_id)
+
+
+def get_pending_actions(status_filter: Optional[str] = None, limit: int = 30) -> List[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    if status_filter:
+        cursor.execute(
+            "SELECT * FROM pending_actions WHERE status = ? ORDER BY id DESC LIMIT ?",
+            (status_filter, limit),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT * FROM pending_actions
+            ORDER BY CASE WHEN status = 'pending' THEN 0 ELSE 1 END, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+    rows = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+def get_action_by_id(action_id: int) -> Optional[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM pending_actions WHERE id = ?", (action_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def update_action_decision(
+    action_id: int,
+    status: str,
+    decided_by: str,
+    execution_output: str = "",
+) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        UPDATE pending_actions
+        SET status = ?, decided_by = ?, execution_output = ?, decided_at = ?
+        WHERE id = ?
+        """,
+        (status[:24], decided_by[:80], execution_output[:2000], now, action_id),
+    )
+    conn.commit()
+    conn.close()
