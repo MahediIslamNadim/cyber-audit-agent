@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 from google import genai
 
 from database import save_finding
+from event_bus import event_bus
 from agents.base import AgentResult
 from agents.code_audit_agent import CodeAuditAgent
 from agents.server_monitor_agent import ServerMonitorAgent
@@ -24,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 class MultiAgentOrchestrator:
     """
-    Modular Multi-Agent Core with Bug Pattern Learning:
+    Modular Multi-Agent Core with Bug Pattern Learning & Real-Time WebSocket Streaming:
     Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, and PatternLearnerAgent
     in a continuous, resilient loop with Start / Pause / Stop controls.
     """
@@ -66,11 +67,36 @@ class MultiAgentOrchestrator:
             "PatternLearnerAgent": {"status": "idle", "last_severity": "0 learned", "last_run": None, "enabled": True},
         }
 
+    def _broadcast_state(self) -> None:
+        event_bus.emit(
+            event_type="state_snapshot",
+            source="Orchestrator",
+            message=self.current_activity,
+            level="system",
+            meta={
+                "state": self.state,
+                "activity": self.current_activity,
+                "iterations": self.iteration,
+                "last_run_at": self.last_run_at,
+                "last_error": self.last_error,
+                "agents": self.agent_statuses,
+            },
+            store_in_history=False,
+        )
+
     def _set_activity(self, msg: str) -> None:
         self.current_activity = msg
+        self._broadcast_state()
 
     async def _run_sub_agent(self, agent_name: str, fn, cycle_num: int) -> AgentResult:
         self.agent_statuses[agent_name]["status"] = "running"
+        self._broadcast_state()
+        event_bus.emit(
+            event_type="agent_start",
+            source=agent_name,
+            message=f"Started Cycle #{cycle_num}",
+            level="agent",
+        )
         try:
             result: AgentResult = await asyncio.to_thread(
                 fn,
@@ -81,11 +107,25 @@ class MultiAgentOrchestrator:
             self.agent_statuses[agent_name]["status"] = "done"
             self.agent_statuses[agent_name]["last_severity"] = result.severity
             self.agent_statuses[agent_name]["last_run"] = datetime.now().strftime("%H:%M:%S")
+            self._broadcast_state()
+            event_bus.emit(
+                event_type="agent_done",
+                source=agent_name,
+                message=f"Finished Cycle #{cycle_num} -> Severity: {result.severity} ({len(result.tools_used)} tools)",
+                level="success" if result.severity in ("INFO", "LOW") else "warn",
+            )
             return result
         except Exception as exc:
             logger.error(f"[{agent_name}] Cycle #{cycle_num} error: {exc}")
             self.agent_statuses[agent_name]["status"] = "error"
             self.agent_statuses[agent_name]["last_severity"] = "ERROR"
+            self._broadcast_state()
+            event_bus.emit(
+                event_type="agent_error",
+                source=agent_name,
+                message=f"Cycle #{cycle_num} failed: {exc}",
+                level="error",
+            )
             return AgentResult(
                 agent_name=agent_name,
                 severity="INFO",
@@ -99,6 +139,12 @@ class MultiAgentOrchestrator:
             raise ValueError("GEMINI_API_KEY is missing in .env")
 
         self._set_activity(f"Cycle #{cycle_num}: Dispatching specialized agents...")
+        event_bus.emit(
+            event_type="cycle_start",
+            source="Orchestrator",
+            message=f"=== Starting Multi-Agent Audit Cycle #{cycle_num} ===",
+            level="system",
+        )
 
         # Step 1: Run CodeAuditAgent & ServerMonitorAgent concurrently
         coros = []
@@ -117,6 +163,13 @@ class MultiAgentOrchestrator:
 
         # Step 2: Correlate & synthesize via ReportAgent
         self.agent_statuses["ReportAgent"]["status"] = "running"
+        self._broadcast_state()
+        event_bus.emit(
+            event_type="agent_start",
+            source="ReportAgent",
+            message=f"Correlating findings from {len(sub_results)} sub-agents...",
+            level="agent",
+        )
         try:
             final_report: AgentResult = await asyncio.to_thread(
                 self.report_agent.synthesize_cycle,
@@ -128,12 +181,21 @@ class MultiAgentOrchestrator:
             self.agent_statuses["ReportAgent"]["status"] = "done"
             self.agent_statuses["ReportAgent"]["last_severity"] = final_report.severity
             self.agent_statuses["ReportAgent"]["last_run"] = datetime.now().strftime("%H:%M:%S")
+            self._broadcast_state()
+            event_bus.emit(
+                event_type="agent_done",
+                source="ReportAgent",
+                message=f"Unified report generated -> Overall Severity: {final_report.severity}",
+                level="success" if final_report.severity in ("INFO", "LOW") else "warn",
+            )
         except Exception as exc:
             self.agent_statuses["ReportAgent"]["status"] = "error"
+            self._broadcast_state()
             raise exc
 
         # Step 3: Extract & master reusable bug patterns via PatternLearnerAgent
         self.agent_statuses["PatternLearnerAgent"]["status"] = "running"
+        self._broadcast_state()
         try:
             learn_stats = await asyncio.to_thread(
                 self.pattern_agent.learn_from_report,
@@ -147,9 +209,34 @@ class MultiAgentOrchestrator:
                 f"+{learn_stats['new_patterns']} new / {learn_stats['reinforced_patterns']} reinforced"
             )
             self.agent_statuses["PatternLearnerAgent"]["last_run"] = datetime.now().strftime("%H:%M:%S")
+            self._broadcast_state()
+            if learn_stats["patterns"]:
+                event_bus.emit(
+                    event_type="pattern_learned",
+                    source="PatternLearnerAgent",
+                    message=(
+                        f"Mastered patterns (+{learn_stats['new_patterns']} new, "
+                        f"{learn_stats['reinforced_patterns']} reinforced): {', '.join(learn_stats['patterns'])}"
+                    ),
+                    level="pattern",
+                )
+            else:
+                event_bus.emit(
+                    event_type="agent_done",
+                    source="PatternLearnerAgent",
+                    message="No new bug patterns extracted this cycle.",
+                    level="info",
+                )
         except Exception as exc:
             logger.error(f"[PatternLearnerAgent] Cycle #{cycle_num} error: {exc}")
             self.agent_statuses["PatternLearnerAgent"]["status"] = "error"
+            self._broadcast_state()
+            event_bus.emit(
+                event_type="agent_error",
+                source="PatternLearnerAgent",
+                message=f"Pattern extraction failed: {exc}",
+                level="error",
+            )
 
         # Step 4: Persist unified report + per-agent breakdown to SQLite
         all_tools = sorted({t for r in sub_results for t in r.tools_used})
@@ -175,6 +262,14 @@ class MultiAgentOrchestrator:
 
         self.last_error = None
         self.last_run_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self._broadcast_state()
+        event_bus.emit(
+            event_type="cycle_complete",
+            source="Orchestrator",
+            message=f"=== Cycle #{cycle_num} saved to SQLite (Severity: {final_report.severity}) ===",
+            level="success",
+            meta={"iteration": cycle_num, "severity": final_report.severity},
+        )
         logger.info(
             f"[Orchestrator] Cycle #{cycle_num} completed -> {final_report.severity} | Tools: {all_tools}"
         )
@@ -195,6 +290,12 @@ class MultiAgentOrchestrator:
 
     async def _loop(self) -> None:
         logger.info("Multi-Agent Orchestrator Loop started (runs until manually stopped).")
+        event_bus.emit(
+            event_type="system",
+            source="Orchestrator",
+            message="Continuous Multi-Agent Loop started.",
+            level="system",
+        )
 
         while not self.stop_event.is_set():
             await self.pause_event.wait()
@@ -212,6 +313,12 @@ class MultiAgentOrchestrator:
             except Exception as exc:
                 self.last_error = str(exc)
                 logger.error(f"[Orchestrator] Cycle #{self.iteration} error: {exc}. Retrying in {self.retry_seconds}s...")
+                event_bus.emit(
+                    event_type="error",
+                    source="Orchestrator",
+                    message=f"Cycle #{self.iteration} error: {exc} (retrying in {self.retry_seconds}s)",
+                    level="error",
+                )
                 await self._interruptible_sleep(self.retry_seconds)
 
         self.state = "stopped"
@@ -219,12 +326,20 @@ class MultiAgentOrchestrator:
             if status["status"] == "running":
                 status["status"] = "idle"
         self._set_activity("Stopped")
+        event_bus.emit(
+            event_type="system",
+            source="Orchestrator",
+            message="Continuous Multi-Agent Loop stopped safely.",
+            level="warn",
+        )
         logger.info("Multi-Agent Orchestrator Loop stopped.")
 
     def start(self) -> str:
         if self.state == "paused":
             self.pause_event.set()
             self.state = "running"
+            self._set_activity("Resumed by user")
+            event_bus.emit("system", "Orchestrator", "Agent loop resumed by user.", level="system")
             return "resumed"
 
         if self.task and not self.task.done():
@@ -234,6 +349,7 @@ class MultiAgentOrchestrator:
         self.pause_event.set()
         self.state = "running"
         self.task = asyncio.create_task(self._loop())
+        self._broadcast_state()
         return "started"
 
     def pause(self) -> str:
@@ -242,6 +358,7 @@ class MultiAgentOrchestrator:
         self.pause_event.clear()
         self.state = "paused"
         self._set_activity("Paused by user")
+        event_bus.emit("system", "Orchestrator", "Agent loop paused by user.", level="warn")
         return "paused"
 
     def stop(self) -> str:
@@ -253,4 +370,5 @@ class MultiAgentOrchestrator:
         self.pause_event.set()
         self.state = "stopping"
         self._set_activity("Stopping...")
+        event_bus.emit("system", "Orchestrator", "Stop requested by user...", level="warn")
         return "stopping"
