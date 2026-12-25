@@ -40,6 +40,7 @@
     .btn-pause { background: var(--yellow); color: #111; }
     .btn-stop { background: var(--red); }
     .btn-blue { background: var(--blue); }
+    .btn-purple { background: var(--purple); }
     .btn-tg { background: #0284c7; }
     .btn-approve { padding: 6px 14px; font-size: 0.82rem; background: var(--green); }
     .btn-reject { padding: 6px 14px; font-size: 0.82rem; background: var(--red); }
@@ -110,10 +111,11 @@
   <header>
     <div>
       <h1>Cybersecurity Multi-Agent Audit Platform</h1>
-      <div class="sub">Phase 5: Telegram Alerts + Human-in-the-Loop Approvals + YAML Rules + JWT + WebSockets</div>
+      <div class="sub">Universal LLM Router (freellmapi / Custom HTTP / Gemini) + HITL + YAML Rules + WebSockets</div>
     </div>
     <div class="header-badges">
       <span class="user-pill">User: <strong id="userBadge">{{ user.username }}</strong></span>
+      <span id="llmBadge" class="user-pill" style="border-color: var(--purple); color: #d8b4fe;">LLM: ...</span>
       <span id="wsBadge" class="badge ws-disconnected">WS: CONNECTING</span>
       <span id="stateBadge" class="badge state-stopped">STOPPED</span>
       <button class="btn-logout" onclick="logout()">Logout</button>
@@ -124,7 +126,8 @@
     <button class="btn-start" onclick="sendAction('start')">Start / Resume</button>
     <button class="btn-pause" onclick="sendAction('pause')">Pause</button>
     <button class="btn-stop" onclick="sendAction('stop')">Stop</button>
-    <button class="btn-tg" onclick="testTelegram()">Test Telegram Alert</button>
+    <button class="btn-purple" onclick="testLLM()">Test LLM Router</button>
+    <button class="btn-tg" onclick="testTelegram()">Test Telegram</button>
     <span id="tgStatusPill" class="user-pill" style="margin-left: auto;">Telegram: Checking...</span>
   </div>
 
@@ -259,6 +262,7 @@
   <script>
     let ws = null;
     let autoScroll = true;
+    let cachedFindings = [];
     const MAX_LOG_LINES = 200;
 
     function escapeHtml(text) {
@@ -299,6 +303,19 @@
       window.location.href = "/login";
     }
 
+    async function testLLM() {
+      showToast("Testing Universal LLM Router connection...");
+      const res = await fetch("/api/llm/test", { method: "POST" });
+      if (res.status === 401) { window.location.href = "/login"; return; }
+      const data = await res.json();
+      if (data.ok) {
+        showToast(`LLM Router OK via '${data.provider}' -> Reply: ${data.reply}`);
+      } else {
+        showToast(`LLM Router Error: ${data.error}`, true);
+      }
+      await fetchFullStatus();
+    }
+
     async function testTelegram() {
       const res = await fetch("/api/notifications/test", { method: "POST" });
       if (res.status === 401) { window.location.href = "/login"; return; }
@@ -307,6 +324,32 @@
         showToast("Test Telegram notification sent successfully!");
       } else {
         showToast(`Telegram failed: ${data.error || data.reason}`, true);
+      }
+    }
+
+    async function copyForGeminiPro(findingIndex) {
+      const f = cachedFindings[findingIndex];
+      if (!f) return;
+      const promptText = [
+        `Perform a deep-dive senior security engineer review on this automated audit report (Cycle #${f.iteration}, Severity: ${f.severity}):`,
+        `Target: ${f.target}`,
+        `Tools Used: ${f.tools_used || "N/A"}`,
+        "",
+        "--- REPORT ---",
+        f.report,
+        "--- END REPORT ---",
+        "",
+        "Please:",
+        "1. Verify whether each finding is a true positive or false positive.",
+        "2. Explain the root cause and potential defensive impact.",
+        "3. Provide exact, copy-paste-ready secure code patches and Ubuntu hardening steps."
+      ].join("\n");
+
+      try {
+        await navigator.clipboard.writeText(promptText);
+        showToast(`Copied Cycle #${f.iteration} deep-dive prompt! Paste it into Gemini Pro.`);
+      } catch (err) {
+        showToast("Clipboard copy failed. Please copy manually.", true);
       }
     }
 
@@ -398,6 +441,14 @@
       document.getElementById("lastRunText").textContent = meta.last_run_at || "Never";
       document.getElementById("iterCount").textContent = meta.iterations ?? 0;
 
+      if (meta.llm) {
+        const chainStr = (meta.llm.active_chain || []).join(" -> ") || "unconfigured";
+        const lastUsed = meta.llm.last_provider_used && meta.llm.last_provider_used !== "none"
+          ? ` (last: ${meta.llm.last_provider_used})`
+          : "";
+        document.getElementById("llmBadge").textContent = `LLM: ${chainStr}${lastUsed}`;
+      }
+
       const errBox = document.getElementById("errorBox");
       if (meta.last_error) {
         errBox.style.display = "block";
@@ -434,7 +485,8 @@
         const data = await res.json();
 
         applyStateSnapshot(data);
-        document.getElementById("findingCount").textContent = data.findings.length;
+        cachedFindings = data.findings || [];
+        document.getElementById("findingCount").textContent = cachedFindings.length;
         document.getElementById("patternCount").textContent = data.patterns_count ?? 0;
         document.getElementById("rulesCount").textContent = data.rules_count ?? 0;
         document.getElementById("rulesHeaderCount").textContent = data.rules_count ?? 0;
@@ -529,12 +581,12 @@
           : `<tr><td colspan="5" style="color: var(--muted);">No audit events recorded yet.</td></tr>`;
 
         const list = document.getElementById("findingsList");
-        if (!data.findings.length) {
+        if (!cachedFindings.length) {
           list.innerHTML = `<div class="card" style="color: var(--muted);">No reports yet. Click <strong>Start / Resume</strong> to launch the Multi-Agent pipeline.</div>`;
           return;
         }
 
-        list.innerHTML = data.findings.map(f => {
+        list.innerHTML = cachedFindings.map((f, idx) => {
           const tools = (f.tools_used || "")
             .split(",")
             .map(t => t.trim())
@@ -548,9 +600,10 @@
                 <div>
                   <strong>Cycle #${f.iteration}</strong> &mdash; <span>${escapeHtml(f.target)}</span>
                 </div>
-                <div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <button class="btn-sm" onclick="copyForGeminiPro(${idx})">Copy for Gemini Pro</button>
                   <span class="sev sev-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
-                  <span style="color: var(--muted); font-size: 0.8rem; margin-left: 8px;">${escapeHtml(f.created_at)}</span>
+                  <span style="color: var(--muted); font-size: 0.8rem;">${escapeHtml(f.created_at)}</span>
                 </div>
               </div>
               ${tools ? `<div class="tools-row">${tools}</div>` : ""}

@@ -34,6 +34,7 @@ from auth import (
     verify_websocket_auth,
 )
 from event_bus import event_bus
+from llm_router import llm_router
 from rule_engine import rule_engine
 from notifications import telegram_notifier
 from action_executor import (
@@ -196,6 +197,18 @@ async def api_change_password(
     return {"status": "password_updated"}
 
 
+# --- Universal LLM Router Endpoints ---
+
+@app.get("/api/llm/status")
+async def api_llm_status(user: dict = Depends(require_auth)):
+    return llm_router.get_status()
+
+
+@app.post("/api/llm/test")
+async def api_llm_test(user: dict = Depends(require_auth)):
+    return await asyncio.to_thread(llm_router.test_connection)
+
+
 # --- Protected YAML Rule Engine Endpoints (Phase 4) ---
 
 @app.get("/api/rules")
@@ -339,6 +352,7 @@ async def get_status(user: dict = Depends(require_auth)):
         "last_run_at": orchestrator.last_run_at,
         "last_error": orchestrator.last_error,
         "agents": orchestrator.agent_statuses,
+        "llm": llm_router.get_status(),
         "patterns": patterns,
         "patterns_count": len(patterns),
         "rules": rules,
@@ -376,6 +390,7 @@ async def websocket_live_stream(websocket: WebSocket):
                     "last_run_at": orchestrator.last_run_at,
                     "last_error": orchestrator.last_error,
                     "agents": orchestrator.agent_statuses,
+                    "llm": llm_router.get_status(),
                 },
             )
         )

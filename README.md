@@ -1,6 +1,6 @@
 # Cybersecurity Multi-Agent Audit Platform
 
-A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **Telegram Alerting & Human-in-the-Loop Approvals (Phase 5)**, **YAML Custom Rule Engine (Phase 4)**, **JWT/Session Security (Phase 3)**, **Real-Time WebSocket Streaming (Phase 2)**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation**, built with **FastAPI**, **SQLite**, and **Gemini Function Calling** for 24/7 Ubuntu VPS deployment (no Docker).
+A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with a **Universal LLM Router (`freellmapi` / Custom HTTP / Gemini)**, **Telegram Alerting & Human-in-the-Loop Approvals**, **YAML Custom Rule Engine**, **JWT/Session Security**, **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation** — designed for 24/7 Ubuntu VPS deployment (no Docker).
 
 ---
 
@@ -22,47 +22,71 @@ flowchart TD
     Orch -->|"Concurrent Dispatch"| CodeAgent["CodeAuditAgent"]
     Orch -->|"Concurrent Dispatch"| ServerAgent["ServerMonitorAgent"]
 
+    CodeAgent --> Router["Universal LLM Router (llm_router.py)"]
+    ServerAgent --> Router
+    ReportAgent["ReportAgent"] --> Router
+    Learner["PatternLearnerAgent"] --> Router
+
+    Router -->|"Primary (24/7 Free)"| FreeLLM["Self-Hosted freellmapi (/v1/chat/completions)"]
+    Router -->|"Fallback 1"| CustomHTTP["Custom HTTP POST Endpoint"]
+    Router -->|"Fallback 2"| GeminiAPI["Google Gemini API"]
+
     RuleEngine -.->|"Custom Code & Log Rules"| CodeAgent
     RuleEngine -.->|"Custom Log Rules"| ServerAgent
     DB -.->|"Feeds Learned Patterns & Regex Signatures"| CodeAgent
 
-    CodeAgent -->|"Function Calling"| CodeTools["Code Tools + scan_with_yaml_rules + run_security_tool"]
-    ServerAgent -->|"Function Calling"| ServerTools["Server Tools + propose_remediation_action + run_security_tool"]
+    CodeAgent -->|"Native or ReAct JSON Tools"| CodeTools["Code Tools + scan_with_yaml_rules + run_security_tool"]
+    ServerAgent -->|"Native or ReAct JSON Tools"| ServerTools["Server Tools + propose_remediation_action + run_security_tool"]
 
     ServerTools -->|"Queue High-Risk Action"| Executor
-    Executor -->|"Save Pending / Executed"| DB
     Executor -->|"Approval Request"| Telegram["Telegram Bot Notifier (notifications.py)"]
 
     CodeTools -->|"If Missing: Auto-Install (pip/apt/go)"| Installer["ToolInstaller (tool_installer.py)"]
     ServerTools -->|"If Missing: Auto-Install (pip/apt/go)"| Installer
-    Installer -->|"Live Install Logs"| EventBus
 
-    CodeTools --> CodeOut["Code Audit Findings"]
-    ServerTools --> ServerOut["Server Telemetry Findings"]
-
-    CodeOut --> ReportAgent["ReportAgent (Correlation & Severity Scoring)"]
-    ServerOut --> ReportAgent
-
-    ReportAgent -->|"Save Unified Report"| DB
+    CodeTools --> ReportAgent
+    ServerTools --> ReportAgent
+    ReportAgent -->|"Save Report"| DB
     ReportAgent -->|"HIGH / MEDIUM Alert"| Telegram
-    ReportAgent -->|"Pass Findings"| Learner["PatternLearnerAgent (Extracts & Reinforces Patterns)"]
+    ReportAgent --> Learner
     Learner -->|"Upsert Bug Patterns + Regex"| DB
 ```
 
 ---
 
-## Phase 5: Telegram Alerts & Human-in-the-Loop Approvals
+## Universal LLM Router (`llm_router.py`)
 
-### 1. Instant Telegram Notifications (`notifications.py`)
-- Automatically sends formatted Telegram alerts whenever a cycle completes with severity `>= TELEGRAM_MIN_SEVERITY` (`MEDIUM` or `HIGH`).
-- Also alerts you immediately when `ServerMonitorAgent` queues a high-risk action awaiting your approval.
-- Includes a **Test Telegram Alert** button (`POST /api/notifications/test`) directly on the dashboard.
+Configure any combination of LLM backends directly in `.env` with automatic failover:
 
-### 2. Human-in-the-Loop Approve / Reject (`action_executor.py`)
-- High-risk defensive remediations (`block_ip`, `unblock_ip`, `reload_nginx`, `kill_process`) are **never executed blindly**.
-- `ServerMonitorAgent` queues proposals via `propose_remediation_action(...)` into `pending_actions`.
-- Built-in safety guardrails prevent blocking loopback/private/whitelisted IPs (`WHITELISTED_IPS`) or terminating system PIDs (`<= 100`).
-- Only after an authenticated admin clicks **Approve & Execute** in the dashboard is the command executed and recorded in `auth_audit_logs`.
+### 1. Self-Hosted `freellmapi` / OpenAI-Compatible (`/v1/chat/completions`)
+```env
+LLM_PROVIDER=freellmapi
+LLM_FALLBACK_ORDER=freellmapi,custom_http,gemini
+FREELLM_BASE_URL=http://your-freellm-vps-ip:8000/v1
+FREELLM_API_KEY=dummy-key
+FREELLM_MODEL=gpt-4o-mini
+FREELLM_NATIVE_TOOLS=false   # false = universal ReAct JSON tool calling (works on all proxies)
+```
+
+### 2. Custom HTTP POST Endpoint (Non-OpenAI APIs)
+```env
+LLM_PROVIDER=custom_http
+CUSTOM_LLM_URL=https://your-custom-llm.example.com/api/generate
+CUSTOM_LLM_API_KEY=your_token
+CUSTOM_LLM_PROMPT_FIELD=prompt
+CUSTOM_LLM_SYSTEM_FIELD=system
+CUSTOM_LLM_RESPONSE_PATH=data.text
+```
+
+### 3. Google Gemini API (AI Studio)
+```env
+LLM_PROVIDER=gemini
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+### 4. One-Click Gemini Pro Deep-Dive
+Every audit report card in the Web Dashboard includes a **Copy for Gemini Pro** button that copies a structured verification & patch prompt so you can analyze critical findings directly in your Gemini Pro subscription at zero API cost.
 
 ---
 
@@ -77,11 +101,7 @@ source venv/bin/activate
 pip install -r requirements.txt
 
 cp .env.example .env
-nano .env   # Set GEMINI_API_KEY, JWT_SECRET_KEY, ADMIN_PASSWORD, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
-
-# Optional: allow unattended apt-get & approved ufw/nginx actions for the non-root cyberagent user
-echo "cyberagent ALL=(ALL) NOPASSWD: /usr/bin/apt-get, /usr/sbin/ufw, /usr/bin/systemctl reload nginx" | sudo tee /etc/sudoers.d/cyberagent
-sudo chmod 0440 /etc/sudoers.d/cyberagent
+nano .env   # Configure FREELLM_BASE_URL (or CUSTOM_LLM_URL / GEMINI_API_KEY), JWT_SECRET_KEY, ADMIN_PASSWORD
 
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```

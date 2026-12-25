@@ -5,10 +5,10 @@ import logging
 from datetime import datetime
 from typing import Dict, Any, List
 from dotenv import load_dotenv
-from google import genai
 
 from database import save_finding
 from event_bus import event_bus
+from llm_router import llm_router
 from notifications import telegram_notifier
 from agents.base import AgentResult
 from agents.code_audit_agent import CodeAuditAgent
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 class MultiAgentOrchestrator:
     """
-    Modular Multi-Agent Core with Bug Pattern Learning, WebSocket Streaming & Telegram Alerting:
+    Modular Multi-Agent Core powered by Universal LLMRouter (freellmapi / custom_http / gemini):
     Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, and PatternLearnerAgent
     in a continuous, resilient loop with Start / Pause / Stop controls.
     """
@@ -43,22 +43,20 @@ class MultiAgentOrchestrator:
         self.last_error: str | None = None
         self.last_run_at: str | None = None
 
-        self.loop_delay_seconds: int = int(os.getenv("LOOP_DELAY_SECONDS", "10"))
+        self.loop_delay_seconds: int = int(os.getenv("LOOP_DELAY_SECONDS", "15"))
         self.retry_seconds: int = int(os.getenv("ERROR_RETRY_SECONDS", "20"))
         self.max_tool_steps: int = int(os.getenv("MAX_TOOL_STEPS", "6"))
-        self.model_name: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
         self.enable_code_audit: bool = os.getenv("ENABLE_CODE_AUDIT", "true").lower() == "true"
         self.enable_server_monitor: bool = os.getenv("ENABLE_SERVER_MONITOR", "true").lower() == "true"
 
-        api_key = os.getenv("GEMINI_API_KEY", "")
-        self.client = genai.Client(api_key=api_key) if api_key else None
+        self.router = llm_router
 
         # Instantiate specialized agents
-        self.code_agent = CodeAuditAgent(model_name=self.model_name, max_tool_steps=self.max_tool_steps)
-        self.server_agent = ServerMonitorAgent(model_name=self.model_name, max_tool_steps=self.max_tool_steps)
-        self.report_agent = ReportAgent(model_name=self.model_name)
-        self.pattern_agent = PatternLearnerAgent(model_name=self.model_name)
+        self.code_agent = CodeAuditAgent(max_tool_steps=self.max_tool_steps)
+        self.server_agent = ServerMonitorAgent(max_tool_steps=self.max_tool_steps)
+        self.report_agent = ReportAgent()
+        self.pattern_agent = PatternLearnerAgent()
 
         # Live per-agent telemetry for the Web Dashboard
         self.agent_statuses: Dict[str, Dict[str, Any]] = {
@@ -81,6 +79,7 @@ class MultiAgentOrchestrator:
                 "last_run_at": self.last_run_at,
                 "last_error": self.last_error,
                 "agents": self.agent_statuses,
+                "llm": self.router.get_status(),
             },
             store_in_history=False,
         )
@@ -101,7 +100,7 @@ class MultiAgentOrchestrator:
         try:
             result: AgentResult = await asyncio.to_thread(
                 fn,
-                self.client,
+                self.router,
                 cycle_num,
                 self._set_activity,
             )
@@ -112,7 +111,10 @@ class MultiAgentOrchestrator:
             event_bus.emit(
                 event_type="agent_done",
                 source=agent_name,
-                message=f"Finished Cycle #{cycle_num} -> Severity: {result.severity} ({len(result.tools_used)} tools)",
+                message=(
+                    f"Finished Cycle #{cycle_num} via `{result.provider_used}` -> "
+                    f"Severity: {result.severity} ({len(result.tools_used)} tools)"
+                ),
                 level="success" if result.severity in ("INFO", "LOW") else "warn",
             )
             return result
@@ -136,8 +138,10 @@ class MultiAgentOrchestrator:
             )
 
     async def _execute_multi_agent_cycle(self, cycle_num: int) -> None:
-        if not self.client:
-            raise ValueError("GEMINI_API_KEY is missing in .env")
+        if not self.router.get_active_chain():
+            raise ValueError(
+                "No LLM provider configured in .env (set FREELLM_BASE_URL, CUSTOM_LLM_URL, or GEMINI_API_KEY)."
+            )
 
         self._set_activity(f"Cycle #{cycle_num}: Dispatching specialized agents...")
         event_bus.emit(
@@ -174,7 +178,7 @@ class MultiAgentOrchestrator:
         try:
             final_report: AgentResult = await asyncio.to_thread(
                 self.report_agent.synthesize_cycle,
-                self.client,
+                self.router,
                 cycle_num,
                 sub_results,
                 self._set_activity,
@@ -186,7 +190,7 @@ class MultiAgentOrchestrator:
             event_bus.emit(
                 event_type="agent_done",
                 source="ReportAgent",
-                message=f"Unified report generated -> Overall Severity: {final_report.severity}",
+                message=f"Unified report generated via `{final_report.provider_used}` -> Severity: {final_report.severity}",
                 level="success" if final_report.severity in ("INFO", "LOW") else "warn",
             )
         except Exception as exc:
@@ -200,7 +204,7 @@ class MultiAgentOrchestrator:
         try:
             learn_stats = await asyncio.to_thread(
                 self.pattern_agent.learn_from_report,
-                self.client,
+                self.router,
                 cycle_num,
                 final_report,
                 self._set_activity,
@@ -245,6 +249,7 @@ class MultiAgentOrchestrator:
             {
                 "agent": r.agent_name,
                 "severity": r.severity,
+                "provider": r.provider_used,
                 "tools": r.tools_used,
                 "error": r.error,
             }
@@ -261,7 +266,7 @@ class MultiAgentOrchestrator:
             agent_breakdown=json.dumps(breakdown),
         )
 
-        # Step 5: Send instant Telegram alert if severity >= TELEGRAM_MIN_SEVERITY (default MEDIUM/HIGH)
+        # Step 5: Send instant Telegram alert if severity >= TELEGRAM_MIN_SEVERITY
         await asyncio.to_thread(
             telegram_notifier.send_finding_alert,
             cycle_num,
@@ -303,7 +308,7 @@ class MultiAgentOrchestrator:
         event_bus.emit(
             event_type="system",
             source="Orchestrator",
-            message="Continuous Multi-Agent Loop started.",
+            message=f"Continuous Multi-Agent Loop started (LLM Chain: {self.router.get_active_chain()}).",
             level="system",
         )
 

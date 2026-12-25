@@ -1,5 +1,5 @@
 from typing import List, Callable, Optional
-from google import genai
+from llm_router import LLMRouter
 from agents.base import BaseAgent, AgentResult, SEVERITY_RANK
 
 REPORT_AGENT_SYSTEM_PROMPT = """You are ReportAgent, the chief security analyst of a Multi-Agent Cybersecurity Audit platform.
@@ -17,19 +17,18 @@ Your job:
 
 
 class ReportAgent(BaseAgent):
-    def __init__(self, model_name: str = "gemini-2.5-flash"):
+    def __init__(self):
         super().__init__(
             name="ReportAgent",
             system_instruction=REPORT_AGENT_SYSTEM_PROMPT,
             tools=[],
-            model_name=model_name,
             max_tool_steps=1,
             temperature=0.15,
         )
 
     def synthesize_cycle(
         self,
-        client: genai.Client,
+        router: LLMRouter,
         cycle_num: int,
         sub_results: List[AgentResult],
         on_activity: Optional[Callable[[str], None]] = None,
@@ -54,9 +53,8 @@ class ReportAgent(BaseAgent):
             + "\n\n---\n\n".join(sections)
         )
 
-        result = self.run_sync(client=client, prompt=prompt, on_activity=on_activity)
+        result = self.run_sync(router=router, prompt=prompt, on_activity=on_activity)
 
-        # Ensure overall severity never under-reports the highest sub-agent severity
         if SEVERITY_RANK.get(highest_sub_sev, 0) > SEVERITY_RANK.get(result.severity, 0):
             result.severity = highest_sub_sev
 

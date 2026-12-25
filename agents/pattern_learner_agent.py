@@ -2,9 +2,8 @@ import re
 import json
 import logging
 from typing import Callable, Optional, Dict, Any, List
-from google import genai
-from google.genai import types
 from database import upsert_pattern
+from llm_router import LLMRouter
 from agents.base import BaseAgent, AgentResult
 
 logger = logging.getLogger(__name__)
@@ -33,12 +32,11 @@ Each item in the JSON array MUST have these exact keys:
 class PatternLearnerAgent(BaseAgent):
     """Learns and reinforces reusable defensive bug patterns from audit reports."""
 
-    def __init__(self, model_name: str = "gemini-2.5-flash"):
+    def __init__(self):
         super().__init__(
             name="PatternLearnerAgent",
             system_instruction=PATTERN_LEARNER_SYSTEM_PROMPT,
             tools=[],
-            model_name=model_name,
             max_tool_steps=1,
             temperature=0.1,
         )
@@ -72,7 +70,7 @@ class PatternLearnerAgent(BaseAgent):
 
     def learn_from_report(
         self,
-        client: genai.Client,
+        router: LLMRouter,
         cycle_num: int,
         report_result: AgentResult,
         on_activity: Optional[Callable[[str], None]] = None,
@@ -80,7 +78,6 @@ class PatternLearnerAgent(BaseAgent):
         if on_activity:
             on_activity(f"Cycle #{cycle_num}: PatternLearnerAgent extracting bug patterns...")
 
-        # Skip extraction if the report is purely INFO with no real weakness
         if report_result.severity == "INFO":
             return {"new_patterns": 0, "reinforced_patterns": 0, "patterns": []}
 
@@ -90,16 +87,14 @@ class PatternLearnerAgent(BaseAgent):
             f"{report_result.summary}"
         )
 
-        response = client.models.generate_content(
-            model=self.model_name,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=self.system_instruction,
-                temperature=self.temperature,
-            ),
+        raw_reply, _ = router.generate_text(
+            agent_name=self.name,
+            system_instruction=self.system_instruction,
+            prompt=prompt,
+            temperature=self.temperature,
         )
 
-        extracted = self._parse_json_array(response.text or "")
+        extracted = self._parse_json_array(raw_reply)
         new_count = 0
         reinforced_count = 0
         saved_names: List[str] = []
