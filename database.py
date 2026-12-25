@@ -1,6 +1,6 @@
 import sqlite3
 from datetime import datetime
-from typing import List, Dict
+from typing import List, Dict, Optional
 
 DB_NAME = "audit_reports.db"
 
@@ -35,6 +35,28 @@ def init_db() -> None:
             occurrences INTEGER DEFAULT 1,
             first_seen_at TEXT NOT NULL,
             last_seen_at TEXT NOT NULL
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            role TEXT DEFAULT 'admin',
+            created_at TEXT NOT NULL,
+            last_login_at TEXT DEFAULT ''
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS auth_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            action TEXT NOT NULL,
+            ip_address TEXT DEFAULT '',
+            status TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )
     """)
 
@@ -199,6 +221,84 @@ def get_regex_patterns() -> List[Dict]:
         LIMIT 100
         """
     )
+    rows = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+# --- User & Security Audit Trail Helpers (Phase 3) ---
+
+def get_user_by_username(username: str) -> Optional[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users WHERE username = ?", (username.strip(),))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def count_users() -> int:
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT COUNT(*) FROM users")
+    total = cursor.fetchone()[0]
+    conn.close()
+    return int(total)
+
+
+def create_user(username: str, password_hash: str, role: str = "admin") -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO users (username, password_hash, role, created_at, last_login_at)
+        VALUES (?, ?, ?, ?, '')
+        """,
+        (username.strip(), password_hash, role, now),
+    )
+    conn.commit()
+    conn.close()
+
+
+def update_user_last_login(username: str) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET last_login_at = ? WHERE username = ?", (now, username))
+    conn.commit()
+    conn.close()
+
+
+def update_user_password(username: str, new_password_hash: str) -> None:
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("UPDATE users SET password_hash = ? WHERE username = ?", (new_password_hash, username))
+    conn.commit()
+    conn.close()
+
+
+def log_auth_event(username: str, action: str, ip_address: str, status: str) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO auth_audit_logs (username, action, ip_address, status, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (username[:80], action[:80], ip_address[:64], status[:40], now),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_recent_auth_logs(limit: int = 20) -> List[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM auth_audit_logs ORDER BY id DESC LIMIT ?", (limit,))
     rows = [dict(row) for row in cursor.fetchall()]
     conn.close()
     return rows

@@ -1,10 +1,36 @@
 import os
 import asyncio
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
+from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
-from database import init_db, get_recent_findings, get_learned_patterns
+from database import (
+    init_db,
+    get_recent_findings,
+    get_learned_patterns,
+    get_recent_auth_logs,
+    log_auth_event,
+    update_user_password,
+)
+from auth import (
+    COOKIE_NAME,
+    authenticate_user,
+    bootstrap_admin_user,
+    check_login_rate_limit,
+    clear_failed_logins,
+    create_access_token,
+    get_client_ip,
+    get_jwt_expire_minutes,
+    get_optional_user,
+    hash_password,
+    is_cookie_secure,
+    record_failed_login,
+    require_auth,
+    verify_password,
+    verify_websocket_auth,
+)
 from event_bus import event_bus
 from agents.orchestrator import MultiAgentOrchestrator
 
@@ -12,9 +38,20 @@ load_dotenv()
 orchestrator = MultiAgentOrchestrator()
 
 
+class LoginPayload(BaseModel):
+    username: str
+    password: str
+
+
+class ChangePasswordPayload(BaseModel):
+    current_password: str
+    new_password: str
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    bootstrap_admin_user()
     event_bus.set_loop(asyncio.get_running_loop())
     if os.getenv("AUTO_START", "true").lower() == "true":
         orchestrator.start()
@@ -26,38 +63,147 @@ app = FastAPI(title="Cybersecurity Multi-Agent Audit Platform", lifespan=lifespa
 templates = Jinja2Templates(directory="templates")
 
 
+# --- Web Pages ---
+
+@app.get("/login")
+async def login_page(request: Request):
+    if get_optional_user(request):
+        return RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+    return templates.TemplateResponse("login.html", {"request": request})
+
+
 @app.get("/")
 async def dashboard(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    user = get_optional_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+    return templates.TemplateResponse("index.html", {"request": request, "user": user})
 
+
+# --- Authentication Endpoints ---
+
+@app.post("/api/auth/login")
+async def api_login(payload: LoginPayload, request: Request, response: Response):
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_login_rate_limit(client_ip)
+    if not allowed:
+        log_auth_event(payload.username, "login", client_ip, "rate_limited")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many failed login attempts. Try again in {retry_after}s.",
+        )
+
+    user = authenticate_user(payload.username, payload.password)
+    if not user:
+        record_failed_login(client_ip)
+        log_auth_event(payload.username, "login", client_ip, "failed")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid username or password.",
+        )
+
+    clear_failed_logins(client_ip)
+    token = create_access_token(username=user["username"], role=user["role"])
+    max_age = get_jwt_expire_minutes() * 60
+
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_cookie_secure(),
+        max_age=max_age,
+        path="/",
+    )
+    log_auth_event(user["username"], "login", client_ip, "success")
+    return {
+        "status": "authenticated",
+        "username": user["username"],
+        "role": user["role"],
+        "access_token": token,
+        "token_type": "bearer",
+    }
+
+
+@app.post("/api/auth/logout")
+async def api_logout(request: Request, response: Response):
+    user = get_optional_user(request)
+    if user:
+        log_auth_event(user["username"], "logout", get_client_ip(request), "success")
+    response.delete_cookie(key=COOKIE_NAME, path="/")
+    return {"status": "logged_out"}
+
+
+@app.get("/api/auth/me")
+async def api_me(user: dict = Depends(require_auth)):
+    return user
+
+
+@app.post("/api/auth/change-password")
+async def api_change_password(
+    payload: ChangePasswordPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    if len(payload.new_password) < 8:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be at least 8 characters long.",
+        )
+
+    from database import get_user_by_username
+
+    db_user = get_user_by_username(user["username"])
+    if not db_user or not verify_password(payload.current_password, db_user["password_hash"]):
+        log_auth_event(user["username"], "change_password", get_client_ip(request), "failed")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect.",
+        )
+
+    update_user_password(user["username"], hash_password(payload.new_password))
+    log_auth_event(user["username"], "change_password", get_client_ip(request), "success")
+    return {"status": "password_updated"}
+
+
+# --- Protected Agent Control & Telemetry Endpoints ---
 
 @app.post("/api/start")
-async def start_agent():
+async def start_agent(request: Request, user: dict = Depends(require_auth)):
     action = orchestrator.start()
+    log_auth_event(user["username"], f"agent:{action}", get_client_ip(request), "ok")
     return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
 @app.post("/api/pause")
-async def pause_agent():
+async def pause_agent(request: Request, user: dict = Depends(require_auth)):
     action = orchestrator.pause()
+    log_auth_event(user["username"], f"agent:{action}", get_client_ip(request), "ok")
     return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
 @app.post("/api/stop")
-async def stop_agent():
+async def stop_agent(request: Request, user: dict = Depends(require_auth)):
     action = orchestrator.stop()
+    log_auth_event(user["username"], f"agent:{action}", get_client_ip(request), "ok")
     return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
 @app.get("/api/patterns")
-async def list_patterns():
+async def list_patterns(user: dict = Depends(require_auth)):
     return {"patterns": get_learned_patterns(limit=50)}
 
 
+@app.get("/api/audit-logs")
+async def list_audit_logs(user: dict = Depends(require_auth)):
+    return {"logs": get_recent_auth_logs(limit=30)}
+
+
 @app.get("/api/status")
-async def get_status():
+async def get_status(user: dict = Depends(require_auth)):
     patterns = get_learned_patterns(limit=25)
     return {
+        "user": user,
         "state": orchestrator.state,
         "activity": orchestrator.current_activity,
         "iterations": orchestrator.iteration,
@@ -66,15 +212,22 @@ async def get_status():
         "agents": orchestrator.agent_statuses,
         "patterns": patterns,
         "patterns_count": len(patterns),
+        "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
 
 
+# --- Protected WebSocket Live Stream ---
+
 @app.websocket("/ws/live")
 async def websocket_live_stream(websocket: WebSocket):
+    user = verify_websocket_auth(websocket)
+    if not user:
+        await websocket.close(code=1008, reason="Authentication required")
+        return
+
     await event_bus.connect(websocket)
     try:
-        # Send immediate state snapshot on connect
         await websocket.send_json(
             event_bus.build_event(
                 event_type="state_snapshot",

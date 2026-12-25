@@ -31,6 +31,7 @@
     .state-stopped, .state-stopping { background: rgba(239, 68, 68, 0.2); color: var(--red); border: 1px solid var(--red); }
     .ws-connected { background: rgba(6, 182, 212, 0.18); color: #22d3ee; border: 1px solid var(--cyan); }
     .ws-disconnected { background: rgba(147, 163, 199, 0.18); color: var(--muted); border: 1px solid var(--border); }
+    .user-pill { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
     .controls { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
     button { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.92rem; transition: opacity 0.2s; }
     button:hover { opacity: 0.88; }
@@ -38,6 +39,7 @@
     .btn-start { background: var(--green); }
     .btn-pause { background: var(--yellow); color: #111; }
     .btn-stop { background: var(--red); }
+    .btn-logout { padding: 6px 14px; font-size: 0.8rem; background: rgba(239, 68, 68, 0.18); border: 1px solid var(--red); color: #fca5a5; }
     .activity-bar { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.9rem; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
     .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
@@ -79,17 +81,22 @@
     code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 4px; font-size: 0.82rem; color: #93c5fd; }
     pre { white-space: pre-wrap; word-wrap: break-word; font-size: 0.9rem; line-height: 1.55; color: #d8e1f8; }
     .section-title { margin: 22px 0 12px; font-size: 1.12rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
   </style>
 </head>
 <body>
   <header>
     <div>
       <h1>Cybersecurity Multi-Agent Audit Platform</h1>
-      <div class="sub">Phase 2: Real-Time WebSocket Streaming + Multi-Agent Core + Adaptive Pattern Memory</div>
+      <div class="sub">Phase 3: JWT Auth + WebSocket Streaming + Multi-Agent Core + Auto-Installer</div>
     </div>
     <div class="header-badges">
+      <span class="user-pill">User: <strong id="userBadge">{{ user.username }}</strong></span>
       <span id="wsBadge" class="badge ws-disconnected">WS: CONNECTING</span>
       <span id="stateBadge" class="badge state-stopped">STOPPED</span>
+      <button class="btn-logout" onclick="logout()">Logout</button>
     </div>
   </header>
 
@@ -108,7 +115,7 @@
 
   <div class="terminal-wrap">
     <div class="terminal-header">
-      <strong style="font-size: 0.92rem;">Live Agent &amp; Tool Execution Stream (WebSocket)</strong>
+      <strong style="font-size: 0.92rem;">Live Agent &amp; Tool Execution Stream (Protected WebSocket)</strong>
       <div style="display: flex; gap: 8px;">
         <button class="btn-sm" id="scrollToggleBtn" onclick="toggleAutoScroll()">Auto-Scroll: ON</button>
         <button class="btn-sm" onclick="clearTerminal()">Clear</button>
@@ -145,6 +152,22 @@
   <h2 class="section-title">Unified Security Audit Reports</h2>
   <div id="findingsList"></div>
 
+  <h2 class="section-title">Access &amp; Control Audit Trail</h2>
+  <div class="card" style="overflow-x: auto;">
+    <table>
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>User</th>
+          <th>Action</th>
+          <th>IP Address</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="authLogsBody"></tbody>
+    </table>
+  </div>
+
   <script>
     let ws = null;
     let autoScroll = true;
@@ -166,6 +189,11 @@
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send("clear");
       }
+    }
+
+    async function logout() {
+      await fetch("/api/auth/logout", { method: "POST" });
+      window.location.href = "/login";
     }
 
     function appendLogEvent(ev) {
@@ -221,13 +249,21 @@
     }
 
     async function sendAction(action) {
-      await fetch(`/api/${action}`, { method: "POST" });
+      const res = await fetch(`/api/${action}`, { method: "POST" });
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
       await fetchFullStatus();
     }
 
     async function fetchFullStatus() {
       try {
         const res = await fetch("/api/status");
+        if (res.status === 401) {
+          window.location.href = "/login";
+          return;
+        }
         const data = await res.json();
 
         applyStateSnapshot(data);
@@ -258,6 +294,20 @@
             </div>
           `).join("");
         }
+
+        const authLogsBody = document.getElementById("authLogsBody");
+        const authLogs = data.auth_logs || [];
+        authLogsBody.innerHTML = authLogs.length
+          ? authLogs.map(l => `
+              <tr>
+                <td>${escapeHtml(l.created_at)}</td>
+                <td>${escapeHtml(l.username)}</td>
+                <td><code>${escapeHtml(l.action)}</code></td>
+                <td>${escapeHtml(l.ip_address)}</td>
+                <td>${escapeHtml(l.status)}</td>
+              </tr>
+            `).join("")
+          : `<tr><td colspan="5" style="color: var(--muted);">No audit events recorded yet.</td></tr>`;
 
         const list = document.getElementById("findingsList");
         if (!data.findings.length) {
@@ -326,7 +376,11 @@
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
+        if (ev.code === 1008) {
+          window.location.href = "/login";
+          return;
+        }
         wsBadge.textContent = "WS: RECONNECTING";
         wsBadge.className = "badge ws-disconnected";
         setTimeout(connectWebSocket, 3000);
@@ -339,13 +393,11 @@
 
     fetchFullStatus();
     connectWebSocket();
-    // Keepalive ping every 25s for Nginx proxy stability
     setInterval(() => {
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send("ping");
       }
     }, 25000);
-    // Low-frequency fallback sync
     setInterval(fetchFullStatus, 15000);
   </script>
 </body>

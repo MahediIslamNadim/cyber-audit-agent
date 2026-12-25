@@ -1,6 +1,6 @@
 # Cybersecurity Multi-Agent Audit Platform
 
-A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation**, built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 directly on an Ubuntu VPS (no Docker) with **Start / Pause / Stop** web controls.
+A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **JWT/Session Security (Phase 3)**, **Real-Time WebSocket Streaming (Phase 2)**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation**, built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 directly on an Ubuntu VPS (no Docker).
 
 ---
 
@@ -8,12 +8,13 @@ A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **R
 
 ```mermaid
 flowchart TD
-    User["User Browser"] -->|"HTTPS + WSS"| Nginx["Nginx Reverse Proxy + SSL + Basic Auth"]
-    Nginx -->|"HTTP + WS 127.0.0.1:8000"| FastAPI["FastAPI Web Server (main.py)"]
+    User["User Browser"] -->|"HTTPS + WSS"| Nginx["Nginx Reverse Proxy + SSL"]
+    Nginx -->|"HTTP + WS 127.0.0.1:8000"| Auth["Auth Layer: PBKDF2-SHA256 + JWT HttpOnly Cookie + Rate Limit (auth.py)"]
+    Auth -->|"/login & /api/auth/login"| FastAPI["FastAPI Web Server (main.py)"]
 
-    FastAPI -->|"Start / Pause / Stop"| Orch["MultiAgentOrchestrator (agents/orchestrator.py)"]
-    FastAPI <-->|"WebSocket /ws/live"| EventBus["LiveEventBus (event_bus.py)"]
-    FastAPI -->|"GET /api/status & /api/patterns"| DB[("SQLite DB: findings + learned_patterns")]
+    FastAPI -->|"Protected Start / Pause / Stop"| Orch["MultiAgentOrchestrator (agents/orchestrator.py)"]
+    FastAPI <-->|"Authenticated WebSocket /ws/live"| EventBus["LiveEventBus (event_bus.py)"]
+    FastAPI -->|"Protected /api/status, /api/patterns, /api/audit-logs"| DB[("SQLite DB: findings, learned_patterns, users, auth_audit_logs")]
 
     Orch -->|"Live Telemetry & State"| EventBus
     Orch -->|"Concurrent Dispatch"| CodeAgent["CodeAuditAgent"]
@@ -41,15 +42,11 @@ flowchart TD
 
 ---
 
-## Autonomous Tool Auto-Installer (`tool_installer.py`)
-
-When any agent calls `run_security_tool(tool_name, args)` or `ensure_tool_installed(tool_name)`:
-- Checks if the tool binary already exists in `PATH` (including Python `venv`, `~/.local/bin`, `~/go/bin`).
-- If missing, **automatically installs it without asking for user permission**:
-  - **Python tools (`pip` in venv, no sudo needed):** `bandit`, `semgrep`, `pip-audit`, `safety`, `flake8`, `detect-secrets`
-  - **Ubuntu system tools (`apt-get`):** `nmap`, `whois`, `dig`, `ss`, `lsof`, `jq`, `rg` (ripgrep), `lynis`, `nikto`, `sqlmap`, `tcpdump`, `chkrootkit`, `rkhunter`
-  - **Go tools (`go install`):** `nuclei`, `subfinder`, `httpx`, `ffuf`, `gobuster`
-- Streams live installation progress directly to the WebSocket dashboard terminal.
+## Phase 3 Security Layer (`auth.py`)
+- **Password Hashing:** `PBKDF2-HMAC-SHA256` with random 16-byte salt and 310,000 iterations (constant-time verification, zero native C build dependencies).
+- **JWT + HttpOnly Session Cookie:** Signs HS256 JWT tokens stored in `HttpOnly`, `SameSite=Lax` cookies for the browser dashboard, and also accepts `Authorization: Bearer <token>` for API clients.
+- **Full Endpoint & WebSocket Protection:** All `/api/*` control/status routes require valid authentication; `/ws/live` rejects unauthenticated clients with WebSocket close code `1008`.
+- **Brute-Force Rate Limiting & Audit Trail:** Locks out repeated failed logins per IP (5 attempts / 5 min) and logs all logins, logouts, password changes, and Start/Pause/Stop commands in `auth_audit_logs`.
 
 ---
 
@@ -64,14 +61,8 @@ source venv/bin/activate
 pip install -r requirements.txt
 
 cp .env.example .env
-nano .env   # Add GEMINI_API_KEY and TARGET_AUDIT_DIR
+nano .env   # Set GEMINI_API_KEY, JWT_SECRET_KEY, ADMIN_USERNAME, ADMIN_PASSWORD
 
-# Optional: allow reading /var/log/auth.log without root
-sudo usermod -aG adm cyberagent
-
-# Optional: allow unattended `apt-get` auto-installs for the non-root `cyberagent` user
-echo "cyberagent ALL=(ALL) NOPASSWD: /usr/bin/apt-get" | sudo tee /etc/sudoers.d/cyberagent-apt
-sudo chmod 0440 /etc/sudoers.d/cyberagent-apt
-
+# When behind Nginx HTTPS, set COOKIE_SECURE=true in .env
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
