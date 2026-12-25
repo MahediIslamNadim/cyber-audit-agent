@@ -1,4 +1,5 @@
 import os
+import json
 import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
@@ -40,6 +41,7 @@ from config_manager import get_safe_config, save_config_updates
 from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
+from sarif_export import build_sarif_report
 from notifications import telegram_notifier
 from action_executor import (
     approve_and_execute_action,
@@ -50,6 +52,12 @@ from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+
+COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
+You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
+Answer the administrator's question concisely, accurately, and defensively based on the provided live telemetry.
+If recommending code or VPS fixes, give exact, safe, copy-paste-ready commands or patches.
+"""
 
 
 class LoginPayload(BaseModel):
@@ -86,6 +94,10 @@ class IssueStatusPayload(BaseModel):
     status: str  # open | false_positive | resolved
 
 
+class CopilotChatPayload(BaseModel):
+    message: str
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
@@ -100,6 +112,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Cybersecurity Multi-Agent Audit Platform", lifespan=lifespan)
 templates = Jinja2Templates(directory="templates")
+
+
+# --- Public Health Check (for Uptime Monitors / Nginx / systemd) ---
+
+@app.get("/health")
+async def health_check():
+    return {
+        "status": "ok",
+        "orchestrator_state": orchestrator.state,
+        "iterations": orchestrator.iteration,
+        "llm_providers_ready": len(llm_router.get_active_chain()),
+    }
 
 
 # --- Web Pages ---
@@ -211,6 +235,95 @@ async def api_change_password(
     update_user_password(user["username"], hash_password(payload.new_password))
     log_auth_event(user["username"], "change_password", get_client_ip(request), "success")
     return {"status": "password_updated"}
+
+
+# --- Interactive Security Copilot & Enterprise Export Endpoints ---
+
+@app.post("/api/copilot/chat")
+async def api_copilot_chat(
+    payload: CopilotChatPayload,
+    user: dict = Depends(require_auth),
+):
+    question = (payload.message or "").strip()
+    if not question:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
+
+    issues = get_bug_issues(limit=15)
+    patterns = get_learned_patterns(limit=10)
+    findings = get_recent_findings(limit=5)
+    actions = get_pending_actions(limit=8)
+
+    context_snapshot = {
+        "orchestrator_state": orchestrator.state,
+        "total_cycles": orchestrator.iteration,
+        "llm_status": llm_router.get_status(),
+        "open_issues": [
+            {
+                "id": i["id"],
+                "title": i["title"],
+                "severity": i["severity"],
+                "status": i["status"],
+                "file": i["file_path"],
+                "line": i["line_number"],
+                "occurrences": i["occurrences"],
+            }
+            for i in issues
+        ],
+        "learned_patterns": [
+            {"name": p["pattern_name"], "severity": p["severity"], "occurrences": p["occurrences"]}
+            for p in patterns
+        ],
+        "pending_actions": [
+            {"id": a["id"], "type": a["action_type"], "target": a["target"], "status": a["status"]}
+            for a in actions
+        ],
+        "latest_cycle_summaries": [
+            {"cycle": f["iteration"], "severity": f["severity"], "report_preview": f["report"][:500]}
+            for f in findings
+        ],
+    }
+
+    prompt = (
+        f"LIVE PLATFORM TELEMETRY (JSON):\n{json.dumps(context_snapshot, ensure_ascii=False)}\n\n"
+        f"ADMIN QUESTION ({user['username']}):\n{question}"
+    )
+    try:
+        reply, provider = await asyncio.to_thread(
+            llm_router.generate_text,
+            "SecurityCopilot",
+            COPILOT_SYSTEM_PROMPT,
+            prompt,
+            0.2,
+        )
+        return {"ok": True, "reply": reply, "provider": provider}
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+@app.get("/api/export/sarif")
+async def api_export_sarif(user: dict = Depends(require_auth)):
+    issues = get_bug_issues(limit=500)
+    sarif_doc = build_sarif_report(issues)
+    return Response(
+        content=json.dumps(sarif_doc, indent=2, ensure_ascii=False),
+        media_type="application/sarif+json",
+        headers={"Content-Disposition": 'attachment; filename="cyber-audit-report.sarif"'},
+    )
+
+
+@app.get("/api/export/json")
+async def api_export_json(user: dict = Depends(require_auth)):
+    bundle = {
+        "issues": get_bug_issues(limit=500),
+        "issue_counts": get_bug_issue_counts(),
+        "learned_patterns": get_learned_patterns(limit=200),
+        "recent_findings": get_recent_findings(limit=100),
+    }
+    return Response(
+        content=json.dumps(bundle, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="cyber-audit-export.json"'},
+    )
 
 
 # --- Web Setup & Live Configuration Endpoints ---

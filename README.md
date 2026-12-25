@@ -1,6 +1,20 @@
-# Cybersecurity Multi-Agent Audit Platform
+# Cybersecurity Multi-Agent Audit Platform (World-Class Edition)
 
-A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **Finding Deduplication (SHA-256 Fingerprinting)**, **False Positive Suppression & Regression Detection**, **Auto-Patch Unified Diff Generation**, **Web Setup Interface (`/setup`)**, **Universal LLM Router (`freellmapi` / Custom HTTP / Gemini)**, **Telegram Alerting & HITL Approvals**, **YAML Rule Engine**, **JWT Auth**, **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation** — designed for 24/7 Ubuntu VPS deployment (no Docker).
+An enterprise-grade, continuous-loop Defensive Cybersecurity Multi-Agent platform designed to run 24/7 directly on an Ubuntu VPS (no Docker).
+
+## World-Class Capabilities
+1. **6-Agent Autonomous SOC Pipeline (`agents/`):**
+   - `CodeAuditAgent` — OWASP Top 10, secret scanning, YAML rules, learned regex patterns & false-positive suppression.
+   - `ServerMonitorAgent` — Ubuntu VPS log analysis (`auth.log`, Nginx), listening ports, top processes & HITL remediation proposals.
+   - `ThreatIntelAgent` — Live **OSV.dev CVE scanning** (`requirements.txt` / `package.json`, no API key required) + **AbuseIPDB IP reputation** scoring.
+   - `ReportAgent` — Correlates multi-agent telemetry into a unified severity-ranked report.
+   - `FindingTriageAgent` & `AutoPatchAgent` — Deterministic **SHA-256 fingerprint deduplication**, **False Positive suppression**, **Regression detection**, and **Auto-Patch Unified Git Diff** generation.
+   - `PatternLearnerAgent` — Extracts and reinforces reusable bug patterns + regex signatures into long-term SQLite memory.
+2. **Universal LLM Router (`llm_router.py`):** Supports self-hosted **`freellmapi`** (OpenAI-compatible with native or ReAct JSON tool calling), **Custom HTTP POST** endpoints, and **Google Gemini API** with automatic failover + one-click **Copy for Gemini Pro** deep-dive prompts.
+3. **Interactive Security Copilot (`/api/copilot/chat`):** Chat directly with the platform about open issues, CVEs, and patches right inside the Web Dashboard.
+4. **Web Setup Interface (`/setup`):** Configure LLM providers, Threat Intel, Telegram, loop timings, and admin password live from your browser (auto-saves to `.env` with `chmod 600` and hot-reloads without restart).
+5. **Security & Governance:** PBKDF2-SHA256 + JWT HttpOnly session auth, brute-force rate limiting, authenticated `/ws/live` WebSocket streaming, YAML Custom Rule Engine with hot-reload, Human-in-the-Loop Approve/Reject guardrails, and **SARIF 2.1.0 / JSON** enterprise export.
+6. **Production Ops:** One-command Ubuntu VPS deployment (`deploy.sh`), `/health` endpoint, and automated `pytest` verification suite (`tests/test_core.py`).
 
 ---
 
@@ -8,68 +22,53 @@ A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **F
 
 ```mermaid
 flowchart TD
-    User["User Browser"] -->|"HTTPS + WSS"| Nginx["Nginx Reverse Proxy + SSL"]
-    Nginx -->|"HTTP + WS 127.0.0.1:8000"| Auth["Auth Layer: PBKDF2-SHA256 + JWT HttpOnly Cookie + Rate Limit (auth.py)"]
-    Auth -->|"/login, / & /setup"| FastAPI["FastAPI Web Server (main.py)"]
+    User["Admin Browser"] -->|"HTTPS + WSS"| Nginx["Nginx Reverse Proxy + SSL"]
+    Nginx -->|"HTTP + WS 127.0.0.1:8000"| Auth["Auth Layer: PBKDF2-SHA256 + JWT HttpOnly + Rate Limit"]
+    Auth -->|"/login, / & /setup"| FastAPI["FastAPI Server (main.py + /health + /api/copilot/chat + /api/export/sarif)"]
 
-    FastAPI -->|"Live Config Save (.env)"| ConfigMgr["Web Setup Manager (config_manager.py)"]
-    FastAPI -->|"Protected Start / Pause / Stop"| Orch["MultiAgentOrchestrator (agents/orchestrator.py)"]
-    FastAPI <-->|"Authenticated WebSocket /ws/live"| EventBus["LiveEventBus (event_bus.py)"]
-    FastAPI -->|"Hot-Reload & Create Rules"| RuleEngine["YAML Rule Engine (rule_engine.py + rules/*.yaml)"]
-    FastAPI -->|"Approve / Reject Actions"| Executor["HITL Action Executor (action_executor.py)"]
-    FastAPI -->|"False Positive / Resolved / Generate Patch"| DB[("SQLite DB: bug_issues, findings, learned_patterns, pending_actions, users")]
+    FastAPI -->|"Live .env Hot-Reload"| ConfigMgr["Web Setup Manager (config_manager.py)"]
+    FastAPI -->|"Start / Pause / Stop"| Orch["MultiAgentOrchestrator"]
+    FastAPI <-->|"Authenticated /ws/live"| EventBus["LiveEventBus (event_bus.py)"]
+    FastAPI -->|"Hot-Reload & Create Rules"| RuleEngine["YAML Rule Engine (rules/*.yaml)"]
+    FastAPI -->|"Approve / Reject"| Executor["HITL Action Executor"]
+    FastAPI -->|"SARIF / JSON / Triage"| DB[("SQLite DB: bug_issues, findings, learned_patterns, pending_actions, users")]
 
-    ConfigMgr -.->|"Hot-Reload"| Router["Universal LLM Router (llm_router.py)"]
-    ConfigMgr -.->|"Hot-Reload"| Orch
+    Orch --> CodeAgent["CodeAuditAgent"]
+    Orch --> ServerAgent["ServerMonitorAgent"]
+    Orch --> ThreatAgent["ThreatIntelAgent (OSV.dev CVEs + AbuseIPDB)"]
 
-    Orch -->|"Concurrent Dispatch"| CodeAgent["CodeAuditAgent"]
-    Orch -->|"Concurrent Dispatch"| ServerAgent["ServerMonitorAgent"]
-
-    CodeAgent --> Router
+    CodeAgent --> Router["Universal LLM Router (freellmapi -> custom_http -> gemini)"]
     ServerAgent --> Router
+    ThreatAgent --> Router
     ReportAgent["ReportAgent"] --> Router
     Triage["FindingTriageAgent + AutoPatchAgent"] --> Router
     Learner["PatternLearnerAgent"] --> Router
 
-    Router -->|"Primary (24/7 Free)"| FreeLLM["Self-Hosted freellmapi (/v1/chat/completions)"]
-    Router -->|"Fallback 1"| CustomHTTP["Custom HTTP POST Endpoint"]
-    Router -->|"Fallback 2"| GeminiAPI["Google Gemini API"]
-
-    DB -.->|"Suppresses False Positives & Feeds Learned Patterns"| CodeAgent
-    RuleEngine -.->|"Custom Code & Log Rules"| CodeAgent
-    RuleEngine -.->|"Custom Log Rules"| ServerAgent
-
     CodeAgent --> ReportAgent
     ServerAgent --> ReportAgent
+    ThreatAgent --> ReportAgent
     ReportAgent --> Triage
-    Triage -->|"SHA-256 Fingerprint Deduplication & Unified Diff"| DB
-    Triage -->|"Only New / Regression Alerts"| Telegram["Telegram Bot Notifier"]
+    Triage -->|"SHA-256 Dedup + Unified Diff"| DB
+    Triage -->|"New / Regression Alerts Only"| Telegram["Telegram Bot Notifier"]
     ReportAgent --> Learner
     Learner -->|"Upsert Bug Patterns + Regex"| DB
 ```
 
 ---
 
-## Finding Deduplication, False Positives & Auto-Patch Diffs (`agents/triage_patch_agent.py`)
+## One-Command Ubuntu VPS Deployment (No Docker)
 
-- **Deterministic SHA-256 Fingerprinting:** Every extracted finding is hashed by `file_path + category + normalized_title` in `bug_issues`. Repeated cycles increment `occurrences` instead of creating duplicate cards or spamming Telegram.
-- **False Positive Suppression:** Clicking **Mark False Positive** permanently suppresses that fingerprint from Telegram alerts and feeds it back to `CodeAuditAgent` so it stops re-reporting noise.
-- **Regression Detection:** If a previously **Resolved** issue reappears in a later cycle, it is automatically reopened and flagged as a `REGRESSION` in the live WebSocket stream and Telegram.
-- **Auto-Patch Unified Diffs:** Automatically generates minimal Unified Git Diff patches (`--- a/...`, `+++ b/...`) for new `HIGH` severity findings, and provides a one-click **Generate Auto-Patch Diff** + **Copy Patch** button on every issue card.
+```bash
+curl -fsSL https://raw.githubusercontent.com/MahediIslamNadim/cyber-audit-agent/main/deploy.sh -o deploy.sh
+sudo bash deploy.sh your-domain.com
+```
 
----
-
-## VPS Quick Start (Ubuntu, No Docker)
-
+Or run locally / test:
 ```bash
 git clone https://github.com/MahediIslamNadim/cyber-audit-agent.git
 cd cyber-audit-agent
-
-python3 -m venv venv
-source venv/bin/activate
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-
+pytest -v
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-
-Log in at `/login`, click **⚙ Setup** to configure your `freellmapi` VPS / Custom HTTP / Gemini API and Telegram settings live from the browser, then click **Start / Resume**.

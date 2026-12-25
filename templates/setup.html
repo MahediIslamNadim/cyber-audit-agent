@@ -124,7 +124,7 @@
   <header>
     <div>
       <h1>Web Setup &amp; Configuration</h1>
-      <div class="sub">Configure LLM providers, audit targets, Telegram alerts &amp; security live from the browser (auto-saves to <code>.env</code>)</div>
+      <div class="sub">Configure LLM providers, Threat Intel, audit targets, Telegram alerts &amp; security live from the browser</div>
     </div>
     <div class="nav-group">
       <a href="/" class="btn-link btn-back">&larr; Back to Dashboard</a>
@@ -227,12 +227,12 @@
       </div>
     </div>
 
-    <!-- 2. Audit Target & Continuous Loop -->
+    <!-- 2. Audit Target, Sub-Agents & Loop -->
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">2. Audit Target, Continuous Loop &amp; Auto-Installer</div>
-          <div class="hint">Control what directory is audited, loop timing, active sub-agents, and unattended tool installation.</div>
+          <div class="card-title">2. Audit Target, Multi-Agent Toggles &amp; Threat Intelligence</div>
+          <div class="hint">Control target directories, loop timing, active sub-agents, and live CVE / IP Threat Intel.</div>
         </div>
       </div>
 
@@ -258,8 +258,8 @@
           <input id="MAX_TOOL_STEPS" type="number" min="1" max="15" />
         </div>
         <div class="field">
-          <label for="TOOL_EXEC_TIMEOUT">CLI Tool Timeout (seconds)</label>
-          <input id="TOOL_EXEC_TIMEOUT" type="number" min="10" max="600" />
+          <label for="ABUSEIPDB_API_KEY">AbuseIPDB API Key (Optional) <span id="badge_ABUSEIPDB_API_KEY" class="secret-badge secret-empty">NOT SET</span></label>
+          <input id="ABUSEIPDB_API_KEY" type="password" placeholder="Optional — OSV.dev CVE scan works with no key" autocomplete="off" />
         </div>
       </div>
 
@@ -271,6 +271,10 @@
         <label class="checkbox-row">
           <input id="ENABLE_SERVER_MONITOR" type="checkbox" />
           <span>Enable ServerMonitorAgent</span>
+        </label>
+        <label class="checkbox-row">
+          <input id="ENABLE_THREAT_INTEL" type="checkbox" />
+          <span>Enable ThreatIntelAgent (Live OSV.dev CVEs + AbuseIPDB)</span>
         </label>
         <label class="checkbox-row">
           <input id="AUTO_INSTALL_TOOLS" type="checkbox" />
@@ -362,18 +366,19 @@
       "CUSTOM_LLM_RESPONSE_PATH", "CUSTOM_LLM_MODEL",
       "GEMINI_MODEL",
       "TARGET_AUDIT_DIR", "RULES_DIR",
-      "LOOP_DELAY_SECONDS", "ERROR_RETRY_SECONDS", "MAX_TOOL_STEPS", "TOOL_EXEC_TIMEOUT",
+      "LOOP_DELAY_SECONDS", "ERROR_RETRY_SECONDS", "MAX_TOOL_STEPS",
       "TELEGRAM_MIN_SEVERITY", "TELEGRAM_CHAT_ID", "WHITELISTED_IPS"
     ];
 
     const BOOL_FIELDS = [
       "FREELLM_NATIVE_TOOLS",
-      "ENABLE_CODE_AUDIT", "ENABLE_SERVER_MONITOR",
+      "ENABLE_CODE_AUDIT", "ENABLE_SERVER_MONITOR", "ENABLE_THREAT_INTEL",
       "AUTO_INSTALL_TOOLS", "AUTO_START", "TELEGRAM_ENABLED"
     ];
 
     const SECRET_FIELDS = [
-      "FREELLM_API_KEY", "CUSTOM_LLM_API_KEY", "GEMINI_API_KEY", "TELEGRAM_BOT_TOKEN"
+      "FREELLM_API_KEY", "CUSTOM_LLM_API_KEY", "GEMINI_API_KEY",
+      "TELEGRAM_BOT_TOKEN", "ABUSEIPDB_API_KEY"
     ];
 
     function showToast(msg, isError = false) {

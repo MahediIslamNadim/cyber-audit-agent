@@ -6,6 +6,7 @@ from typing import Dict, Any, List
 from database import get_regex_patterns
 from rule_engine import rule_engine
 from action_executor import propose_high_risk_action
+from threat_intel import check_dependency_cves, check_ip_reputation
 from tool_installer import (
     ensure_tool_installed,
     run_security_tool,
@@ -221,8 +222,7 @@ def propose_remediation_action(
 ) -> Dict[str, Any]:
     """
     Propose a high-risk defensive remediation action for Human-in-the-Loop approval.
-    Allowed action_type: 'block_ip' (public attacking IP), 'reload_nginx', 'kill_process' (numeric PID > 100).
-    This NEVER executes immediately; it queues the action in the dashboard and notifies Telegram.
+    Allowed action_type: 'block_ip', 'reload_nginx', 'kill_process'.
     """
     return propose_high_risk_action(
         action_type=action_type,
@@ -233,7 +233,7 @@ def propose_remediation_action(
     )
 
 
-# Scoped tool registries per specialized agent (with YAML Rule Engine + Auto-Installer + HITL Proposals)
+# Scoped tool registries per specialized agent
 CODE_AUDIT_TOOLS = [
     list_audit_files,
     read_code_file,
@@ -258,5 +258,11 @@ SERVER_MONITOR_TOOLS = [
     run_security_tool,
 ]
 
-AGENT_TOOLS = list({fn.__name__: fn for fn in (CODE_AUDIT_TOOLS + SERVER_MONITOR_TOOLS)}.values())
+THREAT_INTEL_TOOLS = [
+    check_dependency_cves,
+    check_ip_reputation,
+    scan_logs_with_yaml_rules,
+]
+
+AGENT_TOOLS = list({fn.__name__: fn for fn in (CODE_AUDIT_TOOLS + SERVER_MONITOR_TOOLS + THREAT_INTEL_TOOLS)}.values())
 TOOL_MAP = {fn.__name__: fn for fn in AGENT_TOOLS}

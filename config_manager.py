@@ -13,6 +13,7 @@ SECRET_KEYS: Set[str] = {
     "CUSTOM_LLM_API_KEY",
     "GEMINI_API_KEY",
     "TELEGRAM_BOT_TOKEN",
+    "ABUSEIPDB_API_KEY",
 }
 
 ALLOWED_CONFIG_KEYS: Set[str] = {
@@ -42,6 +43,7 @@ ALLOWED_CONFIG_KEYS: Set[str] = {
     "MAX_TOOL_STEPS",
     "ENABLE_CODE_AUDIT",
     "ENABLE_SERVER_MONITOR",
+    "ENABLE_THREAT_INTEL",
     "AUTO_INSTALL_TOOLS",
     "TOOL_EXEC_TIMEOUT",
     # Rules
@@ -52,6 +54,8 @@ ALLOWED_CONFIG_KEYS: Set[str] = {
     "TELEGRAM_CHAT_ID",
     "TELEGRAM_MIN_SEVERITY",
     "WHITELISTED_IPS",
+    # Threat Intel
+    "ABUSEIPDB_API_KEY",
 }
 
 DEFAULTS: Dict[str, str] = {
@@ -79,6 +83,7 @@ DEFAULTS: Dict[str, str] = {
     "MAX_TOOL_STEPS": "6",
     "ENABLE_CODE_AUDIT": "true",
     "ENABLE_SERVER_MONITOR": "true",
+    "ENABLE_THREAT_INTEL": "true",
     "AUTO_INSTALL_TOOLS": "true",
     "TOOL_EXEC_TIMEOUT": "60",
     "RULES_DIR": "./rules",
@@ -87,14 +92,14 @@ DEFAULTS: Dict[str, str] = {
     "TELEGRAM_CHAT_ID": "",
     "TELEGRAM_MIN_SEVERITY": "MEDIUM",
     "WHITELISTED_IPS": "127.0.0.1,::1",
+    "ABUSEIPDB_API_KEY": "",
 }
 
 
 def _sanitize_env_value(val: Any) -> str:
     if isinstance(val, bool):
         return "true" if val else "false"
-    s = str(val if val is not None else "").replace("\r", "").replace("\n", "").strip()
-    return s
+    return str(val if val is not None else "").replace("\r", "").replace("\n", "").strip()
 
 
 def _mask_secret(val: str) -> str:
@@ -118,7 +123,7 @@ def get_safe_config() -> Dict[str, Any]:
             is_placeholder = val in ("", "your_gemini_api_key_here")
             secrets_set[key] = not is_placeholder
             secrets_preview[key] = "" if is_placeholder else _mask_secret(val)
-            config[key] = ""  # Never send raw secret back to browser
+            config[key] = ""
         else:
             config[key] = val
 
@@ -131,7 +136,6 @@ def get_safe_config() -> Dict[str, Any]:
 
 
 def _write_env_file(updates: Dict[str, str]) -> None:
-    """Safely updates or appends keys inside .env while preserving unrelated variables."""
     lines: list[str] = []
     if ENV_PATH.exists():
         lines = ENV_PATH.read_text(encoding="utf-8").splitlines()
@@ -166,10 +170,6 @@ def _write_env_file(updates: Dict[str, str]) -> None:
 
 
 def save_config_updates(raw_updates: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Validates, persists to .env, and applies config updates to os.environ immediately.
-    Blank values for SECRET_KEYS preserve existing secrets unless explicitly cleared via clear_secrets.
-    """
     clear_secrets = set(raw_updates.get("clear_secrets") or [])
     clean_updates: Dict[str, str] = {}
 
@@ -182,11 +182,9 @@ def save_config_updates(raw_updates: Dict[str, Any]) -> Dict[str, Any]:
                 clean_updates[key] = ""
             elif sanitized:
                 clean_updates[key] = sanitized
-            # Blank secret input without clear flag -> keep existing secret untouched
             continue
         clean_updates[key] = sanitized
 
-    # Validate numeric fields safely
     for num_key, min_val, max_val in (
         ("LOOP_DELAY_SECONDS", 2, 86400),
         ("ERROR_RETRY_SECONDS", 5, 3600),

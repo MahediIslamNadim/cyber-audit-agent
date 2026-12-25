@@ -13,6 +13,7 @@ from notifications import telegram_notifier
 from agents.base import AgentResult
 from agents.code_audit_agent import CodeAuditAgent
 from agents.server_monitor_agent import ServerMonitorAgent
+from agents.threat_intel_agent import ThreatIntelAgent
 from agents.report_agent import ReportAgent
 from agents.pattern_learner_agent import PatternLearnerAgent
 from agents.triage_patch_agent import FindingTriageAgent, AutoPatchAgent
@@ -27,9 +28,9 @@ logger = logging.getLogger(__name__)
 
 class MultiAgentOrchestrator:
     """
-    Modular Multi-Agent Core with Deduplication, False Positive Suppression, and Auto-Patch Diff:
-    Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, FindingTriageAgent,
-    AutoPatchAgent, and PatternLearnerAgent in a resilient continuous loop.
+    World-Class Modular Multi-Agent Core:
+    Coordinates CodeAuditAgent, ServerMonitorAgent, ThreatIntelAgent, ReportAgent,
+    FindingTriageAgent, AutoPatchAgent, and PatternLearnerAgent in a resilient continuous loop.
     """
 
     def __init__(self):
@@ -48,6 +49,7 @@ class MultiAgentOrchestrator:
         self.agent_statuses: Dict[str, Dict[str, Any]] = {
             "CodeAuditAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
             "ServerMonitorAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
+            "ThreatIntelAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
             "ReportAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
             "FindingTriageAgent": {"status": "idle", "last_severity": "0 new", "last_run": None, "enabled": True},
             "PatternLearnerAgent": {"status": "idle", "last_severity": "0 learned", "last_run": None, "enabled": True},
@@ -60,9 +62,11 @@ class MultiAgentOrchestrator:
         self.max_tool_steps: int = int(os.getenv("MAX_TOOL_STEPS", "6"))
         self.enable_code_audit: bool = os.getenv("ENABLE_CODE_AUDIT", "true").lower() == "true"
         self.enable_server_monitor: bool = os.getenv("ENABLE_SERVER_MONITOR", "true").lower() == "true"
+        self.enable_threat_intel: bool = os.getenv("ENABLE_THREAT_INTEL", "true").lower() == "true"
 
         self.code_agent = CodeAuditAgent(max_tool_steps=self.max_tool_steps)
         self.server_agent = ServerMonitorAgent(max_tool_steps=self.max_tool_steps)
+        self.threat_agent = ThreatIntelAgent(max_tool_steps=max(3, self.max_tool_steps - 2))
         self.report_agent = ReportAgent()
         self.triage_agent = FindingTriageAgent()
         self.patch_agent = AutoPatchAgent()
@@ -70,6 +74,7 @@ class MultiAgentOrchestrator:
 
         self.agent_statuses["CodeAuditAgent"]["enabled"] = self.enable_code_audit
         self.agent_statuses["ServerMonitorAgent"]["enabled"] = self.enable_server_monitor
+        self.agent_statuses["ThreatIntelAgent"]["enabled"] = self.enable_threat_intel
         self._broadcast_state()
 
     def _broadcast_state(self) -> None:
@@ -157,15 +162,17 @@ class MultiAgentOrchestrator:
             level="system",
         )
 
-        # Step 1: Concurrent CodeAuditAgent + ServerMonitorAgent
+        # Step 1: Concurrent CodeAuditAgent + ServerMonitorAgent + ThreatIntelAgent
         coros = []
         if self.enable_code_audit:
             coros.append(self._run_sub_agent("CodeAuditAgent", self.code_agent.execute_cycle, cycle_num))
         if self.enable_server_monitor:
             coros.append(self._run_sub_agent("ServerMonitorAgent", self.server_agent.execute_cycle, cycle_num))
+        if self.enable_threat_intel:
+            coros.append(self._run_sub_agent("ThreatIntelAgent", self.threat_agent.execute_cycle, cycle_num))
 
         if not coros:
-            raise ValueError("Both ENABLE_CODE_AUDIT and ENABLE_SERVER_MONITOR are disabled.")
+            raise ValueError("All audit sub-agents are disabled in Setup.")
 
         sub_results: List[AgentResult] = await asyncio.gather(*coros)
 
@@ -223,7 +230,6 @@ class MultiAgentOrchestrator:
             self.agent_statuses["FindingTriageAgent"]["last_run"] = datetime.now().strftime("%H:%M:%S")
             self._broadcast_state()
 
-            # Auto-generate Unified Diff patches for newly detected HIGH severity issues (up to 2 per cycle)
             for high_id in triage_stats.get("high_new_ids", [])[:2]:
                 await asyncio.to_thread(
                     self.patch_agent.generate_patch_for_issue,
@@ -292,17 +298,13 @@ class MultiAgentOrchestrator:
         )
 
         # Step 6: Smart Deduplicated Telegram Alerting
-        # Skip spamming Telegram if every detected issue was already a duplicate or marked False Positive
         total_triaged = (
             triage_stats["new"]
             + triage_stats["duplicate"]
             + triage_stats["suppressed_fp"]
             + triage_stats["regression"]
         )
-        should_alert = (
-            len(triage_stats["actionable_ids"]) > 0
-            or total_triaged == 0
-        )
+        should_alert = len(triage_stats["actionable_ids"]) > 0 or total_triaged == 0
         if should_alert:
             await asyncio.to_thread(
                 telegram_notifier.send_finding_alert,
@@ -391,7 +393,6 @@ class MultiAgentOrchestrator:
             message="Continuous Multi-Agent Loop stopped safely.",
             level="warn",
         )
-        logger.info("Multi-Agent Orchestrator Loop stopped.")
 
     def start(self) -> str:
         if self.state == "paused":
