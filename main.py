@@ -35,8 +35,12 @@ from auth import (
 )
 from event_bus import event_bus
 from rule_engine import rule_engine
-from notifier import telegram_notifier
-from remediation import approve_and_execute_action, reject_action, propose_action
+from notifications import telegram_notifier
+from action_executor import (
+    approve_and_execute_action,
+    reject_pending_action,
+    propose_high_risk_action,
+)
 from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
@@ -66,7 +70,7 @@ class CustomRulePayload(BaseModel):
     filename: str = "custom_rules.yaml"
 
 
-class ManualActionPayload(BaseModel):
+class ProposeActionPayload(BaseModel):
     action_type: str
     target: str
     reason: str
@@ -228,31 +232,34 @@ async def api_create_rule(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
-# --- Protected Telegram & Human-in-the-Loop Remediation Endpoints (Phase 5) ---
+# --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
+
+@app.post("/api/notifications/test")
+async def api_test_telegram(user: dict = Depends(require_auth)):
+    return await asyncio.to_thread(telegram_notifier.send_test_message, user["username"])
+
 
 @app.get("/api/actions")
 async def api_list_actions(user: dict = Depends(require_auth)):
-    return {"actions": get_pending_actions(limit=30)}
+    actions = get_pending_actions(limit=30)
+    pending_count = sum(1 for a in actions if a["status"] == "pending")
+    return {"pending_count": pending_count, "actions": actions}
 
 
 @app.post("/api/actions/propose")
 async def api_propose_action(
-    payload: ManualActionPayload,
-    request: Request,
+    payload: ProposeActionPayload,
     user: dict = Depends(require_auth),
 ):
-    res = await asyncio.to_thread(
-        propose_action,
-        payload.action_type,
-        payload.target,
-        payload.reason,
-        payload.severity,
-        f"admin:{user['username']}",
-        orchestrator.iteration,
+    res = propose_high_risk_action(
+        action_type=payload.action_type,
+        target=payload.target,
+        reason=payload.reason,
+        severity=payload.severity,
+        agent_name=f"Admin({user['username']})",
     )
     if not res.get("queued"):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=res.get("error") or res.get("note"))
-    log_auth_event(user["username"], f"action:propose:{payload.action_type}", get_client_ip(request), "ok")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=res.get("error", "Invalid action"))
     return res
 
 
@@ -262,12 +269,15 @@ async def api_approve_action(
     request: Request,
     user: dict = Depends(require_auth),
 ):
-    try:
-        res = await asyncio.to_thread(approve_and_execute_action, action_id, user["username"])
-        log_auth_event(user["username"], f"action:approve:#{action_id}", get_client_ip(request), res["status"])
-        return res
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    res = await asyncio.to_thread(
+        approve_and_execute_action,
+        action_id,
+        user["username"],
+        get_client_ip(request),
+    )
+    if not res.get("ok") and "not found" in str(res.get("error", "")).lower():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res["error"])
+    return res
 
 
 @app.post("/api/actions/{action_id}/reject")
@@ -276,28 +286,9 @@ async def api_reject_action(
     request: Request,
     user: dict = Depends(require_auth),
 ):
-    try:
-        res = reject_action(action_id, user["username"])
-        log_auth_event(user["username"], f"action:reject:#{action_id}", get_client_ip(request), "rejected")
-        return res
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
-
-
-@app.post("/api/alerts/telegram/test")
-async def api_test_telegram(request: Request, user: dict = Depends(require_auth)):
-    res = await asyncio.to_thread(telegram_notifier.send_test_alert, user["username"])
-    log_auth_event(
-        user["username"],
-        "telegram:test",
-        get_client_ip(request),
-        "sent" if res.get("sent") else "failed",
-    )
-    if not res.get("sent"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=res.get("error") or res.get("reason") or "Failed to send Telegram alert.",
-        )
+    res = reject_pending_action(action_id, user["username"], get_client_ip(request))
+    if not res.get("ok"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=res.get("error", "Could not reject action"))
     return res
 
 
@@ -338,7 +329,7 @@ async def list_audit_logs(user: dict = Depends(require_auth)):
 async def get_status(user: dict = Depends(require_auth)):
     patterns = get_learned_patterns(limit=25)
     rules = rule_engine.list_rules_public()
-    actions = get_pending_actions(limit=25)
+    actions = get_pending_actions(limit=20)
     pending_count = sum(1 for a in actions if a["status"] == "pending")
     return {
         "user": user,
@@ -354,8 +345,8 @@ async def get_status(user: dict = Depends(require_auth)):
         "rules_count": len(rules),
         "actions": actions,
         "pending_actions_count": pending_count,
-        "telegram_enabled": telegram_notifier.is_enabled(),
-        "telegram_min_severity": telegram_notifier.min_severity(),
+        "telegram_enabled": telegram_notifier.enabled,
+        "telegram_min_severity": telegram_notifier.min_severity,
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }

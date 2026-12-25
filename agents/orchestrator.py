@@ -9,7 +9,7 @@ from google import genai
 
 from database import save_finding
 from event_bus import event_bus
-from notifier import telegram_notifier
+from notifications import telegram_notifier
 from agents.base import AgentResult
 from agents.code_audit_agent import CodeAuditAgent
 from agents.server_monitor_agent import ServerMonitorAgent
@@ -26,8 +26,7 @@ logger = logging.getLogger(__name__)
 
 class MultiAgentOrchestrator:
     """
-    Modular Multi-Agent Core with Bug Pattern Learning, Real-Time WebSocket Streaming,
-    and Telegram Alerting:
+    Modular Multi-Agent Core with Bug Pattern Learning, WebSocket Streaming & Telegram Alerting:
     Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, and PatternLearnerAgent
     in a continuous, resilient loop with Start / Pause / Stop controls.
     """
@@ -253,26 +252,23 @@ class MultiAgentOrchestrator:
         ]
 
         target_label = f"Multi-Agent Cycle #{cycle_num} ({os.getenv('TARGET_AUDIT_DIR', './sample_code')})"
-        tools_str = ", ".join(all_tools)
         save_finding(
             iteration=cycle_num,
             target=target_label,
             severity=final_report.severity,
             report=final_report.summary,
-            tools_used=tools_str,
+            tools_used=", ".join(all_tools),
             agent_breakdown=json.dumps(breakdown),
         )
 
-        # Step 5: Send instant Telegram alert if severity meets HIGH/MEDIUM threshold
-        if telegram_notifier.is_enabled():
-            await asyncio.to_thread(
-                telegram_notifier.notify_finding,
-                cycle_num,
-                final_report.severity,
-                target_label,
-                final_report.summary,
-                tools_str,
-            )
+        # Step 5: Send instant Telegram alert if severity >= TELEGRAM_MIN_SEVERITY (default MEDIUM/HIGH)
+        await asyncio.to_thread(
+            telegram_notifier.send_finding_alert,
+            cycle_num,
+            final_report.severity,
+            target_label,
+            final_report.summary,
+        )
 
         self.last_error = None
         self.last_run_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

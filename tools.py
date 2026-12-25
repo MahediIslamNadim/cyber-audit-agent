@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Dict, Any, List
 from database import get_regex_patterns
 from rule_engine import rule_engine
-from remediation import propose_action
+from action_executor import propose_high_risk_action
 from tool_installer import (
     ensure_tool_installed,
     run_security_tool,
@@ -213,27 +213,27 @@ def check_top_processes() -> Dict[str, Any]:
         return {"error": f"Could not inspect processes: {exc}"}
 
 
-def propose_high_risk_action(
+def propose_remediation_action(
     action_type: str,
     target: str,
     reason: str,
     severity: str = "HIGH",
 ) -> Dict[str, Any]:
     """
-    Propose a high-risk defensive remediation action for admin Approve/Reject on the dashboard.
-    Allowed action_type values: 'block_ip', 'unblock_ip', 'reload_nginx'.
-    Never auto-executes; waits for explicit human approval.
+    Propose a high-risk defensive remediation action for Human-in-the-Loop approval.
+    Allowed action_type: 'block_ip' (public attacking IP), 'reload_nginx', 'kill_process' (numeric PID > 100).
+    This NEVER executes immediately; it queues the action in the dashboard and notifies Telegram.
     """
-    return propose_action(
+    return propose_high_risk_action(
         action_type=action_type,
         target=target,
         reason=reason,
         severity=severity,
-        proposed_by="ServerMonitorAgent",
+        agent_name="ServerMonitorAgent",
     )
 
 
-# Scoped tool registries per specialized agent
+# Scoped tool registries per specialized agent (with YAML Rule Engine + Auto-Installer + HITL Proposals)
 CODE_AUDIT_TOOLS = [
     list_audit_files,
     read_code_file,
@@ -251,7 +251,7 @@ SERVER_MONITOR_TOOLS = [
     scan_logs_with_yaml_rules,
     check_open_ports,
     check_top_processes,
-    propose_high_risk_action,
+    propose_remediation_action,
     list_custom_rules,
     list_available_tools,
     ensure_tool_installed,
