@@ -148,7 +148,6 @@ def _auto_extract_text(data: Any) -> str:
     if isinstance(data, str):
         return data
     if isinstance(data, dict):
-        # Standard OpenAI shape
         choices = data.get("choices")
         if isinstance(choices, list) and choices:
             first = choices[0]
@@ -158,7 +157,6 @@ def _auto_extract_text(data: Any) -> str:
                     return msg["content"]
                 if isinstance(first.get("text"), str):
                     return first["text"]
-        # Common custom API shapes
         for key in ("response", "text", "output", "reply", "content", "answer", "result", "message"):
             val = data.get(key)
             if isinstance(val, str) and val.strip():
@@ -173,13 +171,20 @@ def _auto_extract_text(data: Any) -> str:
 class LLMRouter:
     """
     Universal LLM Router supporting:
-      1. `freellmapi` — Any OpenAI-compatible /v1/chat/completions endpoint (self-hosted freellmapi, Groq, OpenRouter, Ollama)
-      2. `custom_http` — Any custom HTTP POST LLM endpoint configurable via .env
+      1. `freellmapi` — Any OpenAI-compatible /v1/chat/completions endpoint
+      2. `custom_http` — Any custom HTTP POST LLM endpoint configurable via .env / Web Setup
       3. `gemini` — Google Gemini API (google-genai SDK)
-    Includes automatic provider fallback and universal ReAct JSON tool-calling fallback.
+    Supports live hot-reload from Web Setup UI without server restart.
     """
 
     def __init__(self):
+        self.last_provider_used: str = "none"
+        self.fallback_events: int = 0
+        self.last_provider_error: Optional[str] = None
+        self.reload()
+
+    def reload(self) -> Dict[str, Any]:
+        """Re-reads LLM configuration from environment variables (called on boot & Web Setup save)."""
         self.primary_provider: str = os.getenv("LLM_PROVIDER", "freellmapi").strip().lower()
         raw_order = os.getenv("LLM_FALLBACK_ORDER", f"{self.primary_provider},custom_http,gemini")
         self.fallback_order: List[str] = [p.strip().lower() for p in raw_order.split(",") if p.strip()]
@@ -212,11 +217,7 @@ class LLMRouter:
             if (genai and self.gemini_api_key and self.gemini_api_key != "your_gemini_api_key_here")
             else None
         )
-
-        # Runtime telemetry
-        self.last_provider_used: str = "none"
-        self.fallback_events: int = 0
-        self.last_provider_error: Optional[str] = None
+        return self.get_status()
 
     def is_provider_configured(self, provider: str) -> bool:
         if provider in ("freellmapi", "openai"):
@@ -289,8 +290,6 @@ class LLMRouter:
         )
         return result
 
-    # --- Provider 1: OpenAI-Compatible (freellmapi) ---
-
     def _freellm_endpoint(self) -> str:
         if self.freellm_base_url.endswith("/chat/completions"):
             return self.freellm_base_url
@@ -340,7 +339,6 @@ class LLMRouter:
         tool_map = {fn.__name__: fn for fn in tools}
         tools_called: List[str] = []
 
-        # Mode A: Native OpenAI Function Calling (if enabled in .env and tools exist)
         if tools and self.freellm_native_tools:
             openai_tools = _build_openai_tool_schemas(tools)
             messages: List[Dict[str, Any]] = [
@@ -380,7 +378,6 @@ class LLMRouter:
             final_data = self._call_freellm_chat(messages, temperature=temperature)
             return _auto_extract_text(final_data).strip(), sorted(set(tools_called))
 
-        # Mode B: Universal ReAct JSON Tool Loop (works with EVERY OpenAI-compatible proxy/model)
         sys_prompt = system_instruction + (_build_react_tools_prompt(tools) if tools else "")
         messages = [
             {"role": "system", "content": sys_prompt},
@@ -418,8 +415,6 @@ class LLMRouter:
         messages.append({"role": "user", "content": "Provide your final concise Markdown security report now (no tool calls)."})
         final_data = self._call_freellm_chat(messages, temperature=temperature)
         return _auto_extract_text(final_data).strip(), sorted(set(tools_called))
-
-    # --- Provider 2: Custom HTTP POST Endpoint ---
 
     def _call_custom_http(self, system_instruction: str, prompt_text: str) -> str:
         headers = {"Content-Type": "application/json"}
@@ -486,8 +481,6 @@ class LLMRouter:
 
         transcript.append("USER:\nWrite your final concise Markdown security report now (no tool calls).")
         return self._call_custom_http(sys_prompt, "\n\n".join(transcript)), sorted(set(tools_called))
-
-    # --- Provider 3: Google Gemini API (google-genai SDK) ---
 
     def _run_gemini_loop(
         self,
@@ -559,8 +552,6 @@ class LLMRouter:
         )
         return (summary_resp.text or f"{agent_name} reached max tool steps.").strip(), sorted(set(tools_called))
 
-    # --- Public Unified Entrypoints ---
-
     def run_tool_loop(
         self,
         agent_name: str,
@@ -574,7 +565,7 @@ class LLMRouter:
         chain = self.get_active_chain()
         if not chain:
             raise ValueError(
-                "No LLM provider configured in .env! Configure FREELLM_BASE_URL, CUSTOM_LLM_URL, or GEMINI_API_KEY."
+                "No LLM provider configured! Open /setup in the Web Interface to configure freellmapi, custom_http, or Gemini."
             )
 
         errors: List[str] = []

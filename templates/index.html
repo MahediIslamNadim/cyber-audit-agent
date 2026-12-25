@@ -33,9 +33,10 @@
     .ws-disconnected { background: rgba(147, 163, 199, 0.18); color: var(--muted); border: 1px solid var(--border); }
     .user-pill { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
     .controls { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; align-items: center; }
-    button { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.9rem; transition: opacity 0.2s; }
-    button:hover { opacity: 0.88; }
+    button, a.btn-link { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.9rem; text-decoration: none; transition: opacity 0.2s; }
+    button:hover, a.btn-link:hover { opacity: 0.88; }
     .btn-sm { padding: 6px 12px; font-size: 0.8rem; background: #1e294b; border: 1px solid var(--border); }
+    .btn-setup { padding: 6px 14px; font-size: 0.82rem; background: #1e294b; border: 1px solid var(--blue); color: #93c5fd; }
     .btn-start { background: var(--green); }
     .btn-pause { background: var(--yellow); color: #111; }
     .btn-stop { background: var(--red); }
@@ -45,6 +46,7 @@
     .btn-approve { padding: 6px 14px; font-size: 0.82rem; background: var(--green); }
     .btn-reject { padding: 6px 14px; font-size: 0.82rem; background: var(--red); }
     .btn-logout { padding: 6px 14px; font-size: 0.8rem; background: rgba(239, 68, 68, 0.18); border: 1px solid var(--red); color: #fca5a5; }
+    .setup-banner { display: none; background: rgba(245, 158, 11, 0.15); border: 1px solid var(--yellow); color: #fde68a; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.9rem; }
     .activity-bar { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.9rem; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
     .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
@@ -111,9 +113,10 @@
   <header>
     <div>
       <h1>Cybersecurity Multi-Agent Audit Platform</h1>
-      <div class="sub">Universal LLM Router (freellmapi / Custom HTTP / Gemini) + HITL + YAML Rules + WebSockets</div>
+      <div class="sub">Universal LLM Router (freellmapi / Custom HTTP / Gemini) + Web Setup + HITL + YAML Rules</div>
     </div>
     <div class="header-badges">
+      <a href="/setup" class="btn-link btn-setup">&#9881; Setup</a>
       <span class="user-pill">User: <strong id="userBadge">{{ user.username }}</strong></span>
       <span id="llmBadge" class="user-pill" style="border-color: var(--purple); color: #d8b4fe;">LLM: ...</span>
       <span id="wsBadge" class="badge ws-disconnected">WS: CONNECTING</span>
@@ -121,6 +124,11 @@
       <button class="btn-logout" onclick="logout()">Logout</button>
     </div>
   </header>
+
+  <div id="setupBanner" class="setup-banner">
+    <span><strong>Setup Required:</strong> No LLM provider is configured yet. Open Web Setup to connect your <code>freellmapi</code> VPS, custom HTTP endpoint, or Gemini API.</span>
+    <a href="/setup" class="btn-link btn-blue" style="padding: 7px 14px; font-size: 0.84rem;">Open Setup &rarr;</a>
+  </div>
 
   <div class="controls">
     <button class="btn-start" onclick="sendAction('start')">Start / Resume</button>
@@ -442,11 +450,13 @@
       document.getElementById("iterCount").textContent = meta.iterations ?? 0;
 
       if (meta.llm) {
-        const chainStr = (meta.llm.active_chain || []).join(" -> ") || "unconfigured";
+        const chain = meta.llm.active_chain || [];
+        const chainStr = chain.join(" -> ") || "unconfigured";
         const lastUsed = meta.llm.last_provider_used && meta.llm.last_provider_used !== "none"
           ? ` (last: ${meta.llm.last_provider_used})`
           : "";
         document.getElementById("llmBadge").textContent = `LLM: ${chainStr}${lastUsed}`;
+        document.getElementById("setupBanner").style.display = chain.length ? "none" : "flex";
       }
 
       const errBox = document.getElementById("errorBox");
@@ -495,7 +505,7 @@
         const tgPill = document.getElementById("tgStatusPill");
         tgPill.textContent = data.telegram_enabled
           ? `Telegram: ON (>= ${data.telegram_min_severity})`
-          : "Telegram: OFF (configure .env)";
+          : "Telegram: OFF (configure in Setup)";
 
         const actionsList = document.getElementById("actionsList");
         const actions = data.actions || [];
@@ -640,7 +650,7 @@
             return;
           }
           appendLogEvent(payload);
-          if (["cycle_complete", "pattern_learned", "rules_reloaded", "action_proposed", "action_resolved"].includes(payload.type)) {
+          if (["cycle_complete", "pattern_learned", "rules_reloaded", "action_proposed", "action_resolved", "config_updated"].includes(payload.type)) {
             fetchFullStatus();
           }
         } catch (err) {

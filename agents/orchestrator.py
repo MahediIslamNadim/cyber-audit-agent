@@ -27,8 +27,7 @@ logger = logging.getLogger(__name__)
 class MultiAgentOrchestrator:
     """
     Modular Multi-Agent Core powered by Universal LLMRouter (freellmapi / custom_http / gemini):
-    Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, and PatternLearnerAgent
-    in a continuous, resilient loop with Start / Pause / Stop controls.
+    Supports live hot-reload from the Web Setup UI without server restart.
     """
 
     def __init__(self):
@@ -38,33 +37,36 @@ class MultiAgentOrchestrator:
 
         self.task: asyncio.Task | None = None
         self.iteration: int = 0
-        self.state: str = "stopped"  # stopped | running | paused | stopping
+        self.state: str = "stopped"
         self.current_activity: str = "Idle"
         self.last_error: str | None = None
         self.last_run_at: str | None = None
 
+        self.router = llm_router
+        self.agent_statuses: Dict[str, Dict[str, Any]] = {
+            "CodeAuditAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
+            "ServerMonitorAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
+            "ReportAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
+            "PatternLearnerAgent": {"status": "idle", "last_severity": "0 learned", "last_run": None, "enabled": True},
+        }
+        self.reload_config()
+
+    def reload_config(self) -> None:
+        """Reloads runtime loop and agent toggles from os.environ (live from Web Setup UI)."""
         self.loop_delay_seconds: int = int(os.getenv("LOOP_DELAY_SECONDS", "15"))
         self.retry_seconds: int = int(os.getenv("ERROR_RETRY_SECONDS", "20"))
         self.max_tool_steps: int = int(os.getenv("MAX_TOOL_STEPS", "6"))
-
         self.enable_code_audit: bool = os.getenv("ENABLE_CODE_AUDIT", "true").lower() == "true"
         self.enable_server_monitor: bool = os.getenv("ENABLE_SERVER_MONITOR", "true").lower() == "true"
 
-        self.router = llm_router
-
-        # Instantiate specialized agents
         self.code_agent = CodeAuditAgent(max_tool_steps=self.max_tool_steps)
         self.server_agent = ServerMonitorAgent(max_tool_steps=self.max_tool_steps)
         self.report_agent = ReportAgent()
         self.pattern_agent = PatternLearnerAgent()
 
-        # Live per-agent telemetry for the Web Dashboard
-        self.agent_statuses: Dict[str, Dict[str, Any]] = {
-            "CodeAuditAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": self.enable_code_audit},
-            "ServerMonitorAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": self.enable_server_monitor},
-            "ReportAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
-            "PatternLearnerAgent": {"status": "idle", "last_severity": "0 learned", "last_run": None, "enabled": True},
-        }
+        self.agent_statuses["CodeAuditAgent"]["enabled"] = self.enable_code_audit
+        self.agent_statuses["ServerMonitorAgent"]["enabled"] = self.enable_server_monitor
+        self._broadcast_state()
 
     def _broadcast_state(self) -> None:
         event_bus.emit(
@@ -140,7 +142,7 @@ class MultiAgentOrchestrator:
     async def _execute_multi_agent_cycle(self, cycle_num: int) -> None:
         if not self.router.get_active_chain():
             raise ValueError(
-                "No LLM provider configured in .env (set FREELLM_BASE_URL, CUSTOM_LLM_URL, or GEMINI_API_KEY)."
+                "No LLM provider configured! Open /setup in the Web Interface to configure freellmapi, custom_http, or Gemini."
             )
 
         self._set_activity(f"Cycle #{cycle_num}: Dispatching specialized agents...")
@@ -151,7 +153,6 @@ class MultiAgentOrchestrator:
             level="system",
         )
 
-        # Step 1: Run CodeAuditAgent & ServerMonitorAgent concurrently
         coros = []
         if self.enable_code_audit:
             coros.append(self._run_sub_agent("CodeAuditAgent", self.code_agent.execute_cycle, cycle_num))
@@ -166,7 +167,6 @@ class MultiAgentOrchestrator:
         if all(r.error for r in sub_results):
             raise RuntimeError("; ".join(f"{r.agent_name}: {r.error}" for r in sub_results))
 
-        # Step 2: Correlate & synthesize via ReportAgent
         self.agent_statuses["ReportAgent"]["status"] = "running"
         self._broadcast_state()
         event_bus.emit(
@@ -198,7 +198,6 @@ class MultiAgentOrchestrator:
             self._broadcast_state()
             raise exc
 
-        # Step 3: Extract & master reusable bug patterns via PatternLearnerAgent
         self.agent_statuses["PatternLearnerAgent"]["status"] = "running"
         self._broadcast_state()
         try:
@@ -243,7 +242,6 @@ class MultiAgentOrchestrator:
                 level="error",
             )
 
-        # Step 4: Persist unified report + per-agent breakdown to SQLite
         all_tools = sorted({t for r in sub_results for t in r.tools_used})
         breakdown = [
             {
@@ -266,7 +264,6 @@ class MultiAgentOrchestrator:
             agent_breakdown=json.dumps(breakdown),
         )
 
-        # Step 5: Send instant Telegram alert if severity >= TELEGRAM_MIN_SEVERITY
         await asyncio.to_thread(
             telegram_notifier.send_finding_alert,
             cycle_num,

@@ -1,7 +1,7 @@
 import os
 import asyncio
 from contextlib import asynccontextmanager
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import RedirectResponse
@@ -33,6 +33,7 @@ from auth import (
     verify_password,
     verify_websocket_auth,
 )
+from config_manager import get_safe_config, save_config_updates
 from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
@@ -84,7 +85,7 @@ async def lifespan(app: FastAPI):
     bootstrap_admin_user()
     event_bus.set_loop(asyncio.get_running_loop())
     rule_engine.reload()
-    if os.getenv("AUTO_START", "true").lower() == "true":
+    if os.getenv("AUTO_START", "true").lower() == "true" and llm_router.get_active_chain():
         orchestrator.start()
     yield
     orchestrator.stop()
@@ -109,6 +110,14 @@ async def dashboard(request: Request):
     if not user:
         return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
     return templates.TemplateResponse("index.html", {"request": request, "user": user})
+
+
+@app.get("/setup")
+async def setup_page(request: Request):
+    user = get_optional_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+    return templates.TemplateResponse("setup.html", {"request": request, "user": user})
 
 
 # --- Authentication Endpoints ---
@@ -195,6 +204,54 @@ async def api_change_password(
     update_user_password(user["username"], hash_password(payload.new_password))
     log_auth_event(user["username"], "change_password", get_client_ip(request), "success")
     return {"status": "password_updated"}
+
+
+# --- Web Setup & Live Configuration Endpoints ---
+
+@app.get("/api/config")
+async def api_get_config(user: dict = Depends(require_auth)):
+    data = get_safe_config()
+    data["llm_status"] = llm_router.get_status()
+    data["telegram_enabled"] = telegram_notifier.enabled
+    return data
+
+
+@app.post("/api/config")
+async def api_update_config(
+    payload: Dict[str, Any],
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        save_result = save_config_updates(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    # Live-reload all subsystems without restarting FastAPI/systemd
+    llm_status = llm_router.reload()
+    orchestrator.reload_config()
+    if "RULES_DIR" in save_result["updated_keys"]:
+        from pathlib import Path
+        rule_engine.rules_dir = Path(os.getenv("RULES_DIR", "./rules")).resolve()
+        rule_engine.reload()
+
+    log_auth_event(
+        user["username"],
+        f"config:update({len(save_result['updated_keys'])} keys)",
+        get_client_ip(request),
+        "ok",
+    )
+    event_bus.emit(
+        event_type="config_updated",
+        source="WebSetup",
+        message=f"User '{user['username']}' updated {len(save_result['updated_keys'])} settings (live reloaded).",
+        level="system",
+    )
+    return {
+        **save_result,
+        "llm_status": llm_status,
+        "telegram_enabled": telegram_notifier.enabled,
+    }
 
 
 # --- Universal LLM Router Endpoints ---

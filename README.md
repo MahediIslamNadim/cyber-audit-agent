@@ -1,6 +1,6 @@
 # Cybersecurity Multi-Agent Audit Platform
 
-A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with a **Universal LLM Router (`freellmapi` / Custom HTTP / Gemini)**, **Telegram Alerting & Human-in-the-Loop Approvals**, **YAML Custom Rule Engine**, **JWT/Session Security**, **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation** — designed for 24/7 Ubuntu VPS deployment (no Docker).
+A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with a **Web Setup Interface (`/setup`)**, **Universal LLM Router (`freellmapi` / Custom HTTP / Gemini)**, **Telegram Alerting & Human-in-the-Loop Approvals**, **YAML Custom Rule Engine**, **JWT/Session Security**, **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation** — designed for 24/7 Ubuntu VPS deployment (no Docker).
 
 ---
 
@@ -10,19 +10,23 @@ A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with a *
 flowchart TD
     User["User Browser"] -->|"HTTPS + WSS"| Nginx["Nginx Reverse Proxy + SSL"]
     Nginx -->|"HTTP + WS 127.0.0.1:8000"| Auth["Auth Layer: PBKDF2-SHA256 + JWT HttpOnly Cookie + Rate Limit (auth.py)"]
-    Auth -->|"/login & /api/auth/login"| FastAPI["FastAPI Web Server (main.py)"]
+    Auth -->|"/login, / & /setup"| FastAPI["FastAPI Web Server (main.py)"]
 
+    FastAPI -->|"Live Config Save (.env)"| ConfigMgr["Web Setup Manager (config_manager.py)"]
     FastAPI -->|"Protected Start / Pause / Stop"| Orch["MultiAgentOrchestrator (agents/orchestrator.py)"]
     FastAPI <-->|"Authenticated WebSocket /ws/live"| EventBus["LiveEventBus (event_bus.py)"]
     FastAPI -->|"Hot-Reload & Create Rules"| RuleEngine["YAML Rule Engine (rule_engine.py + rules/*.yaml)"]
     FastAPI -->|"Approve / Reject Actions"| Executor["HITL Action Executor (action_executor.py)"]
     FastAPI -->|"Protected REST APIs"| DB[("SQLite DB: findings, learned_patterns, pending_actions, users, auth_audit_logs")]
 
+    ConfigMgr -.->|"Hot-Reload Settings"| Router["Universal LLM Router (llm_router.py)"]
+    ConfigMgr -.->|"Hot-Reload Loop & Toggles"| Orch
+
     Orch -->|"Live Telemetry & State"| EventBus
     Orch -->|"Concurrent Dispatch"| CodeAgent["CodeAuditAgent"]
     Orch -->|"Concurrent Dispatch"| ServerAgent["ServerMonitorAgent"]
 
-    CodeAgent --> Router["Universal LLM Router (llm_router.py)"]
+    CodeAgent --> Router
     ServerAgent --> Router
     ReportAgent["ReportAgent"] --> Router
     Learner["PatternLearnerAgent"] --> Router
@@ -54,43 +58,19 @@ flowchart TD
 
 ---
 
-## Universal LLM Router (`llm_router.py`)
+## Web Setup Interface (`/setup`)
 
-Configure any combination of LLM backends directly in `.env` with automatic failover:
-
-### 1. Self-Hosted `freellmapi` / OpenAI-Compatible (`/v1/chat/completions`)
-```env
-LLM_PROVIDER=freellmapi
-LLM_FALLBACK_ORDER=freellmapi,custom_http,gemini
-FREELLM_BASE_URL=http://your-freellm-vps-ip:8000/v1
-FREELLM_API_KEY=dummy-key
-FREELLM_MODEL=gpt-4o-mini
-FREELLM_NATIVE_TOOLS=false   # false = universal ReAct JSON tool calling (works on all proxies)
-```
-
-### 2. Custom HTTP POST Endpoint (Non-OpenAI APIs)
-```env
-LLM_PROVIDER=custom_http
-CUSTOM_LLM_URL=https://your-custom-llm.example.com/api/generate
-CUSTOM_LLM_API_KEY=your_token
-CUSTOM_LLM_PROMPT_FIELD=prompt
-CUSTOM_LLM_SYSTEM_FIELD=system
-CUSTOM_LLM_RESPONSE_PATH=data.text
-```
-
-### 3. Google Gemini API (AI Studio)
-```env
-LLM_PROVIDER=gemini
-GEMINI_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-2.5-flash
-```
-
-### 4. One-Click Gemini Pro Deep-Dive
-Every audit report card in the Web Dashboard includes a **Copy for Gemini Pro** button that copies a structured verification & patch prompt so you can analyze critical findings directly in your Gemini Pro subscription at zero API cost.
+No manual SSH editing of `.env` required after initial install:
+- Open **`/setup`** (or click **⚙ Setup** in the dashboard header) to configure everything from your browser:
+  1. **Universal LLM Router:** Set `freellmapi` Base URL/Model/API Key, Custom HTTP POST endpoint, or Gemini API Key, configure fallback order, and test live with **Test LLM Connection**.
+  2. **Audit Target & Loop Controls:** Set `TARGET_AUDIT_DIR`, `RULES_DIR`, loop delay, retry backoff, max tool steps, and toggle `CodeAuditAgent`, `ServerMonitorAgent`, `AUTO_INSTALL_TOOLS`, and `AUTO_START`.
+  3. **Telegram & Firewall Guardrails:** Configure Bot Token, Chat ID, minimum severity, and `WHITELISTED_IPS`, and click **Send Test Telegram**.
+  4. **Admin Account Security:** Change your admin password securely (`PBKDF2-SHA256`).
+- Clicking **Save & Apply Live** writes securely to `.env` (`chmod 600`) and hot-reloads `LLMRouter` and `MultiAgentOrchestrator` immediately without restarting the VPS service. Secrets are masked in the UI and never leaked back to the browser.
 
 ---
 
-## VPS Setup (Ubuntu, No Docker)
+## VPS Quick Start (Ubuntu, No Docker)
 
 ```bash
 git clone https://github.com/MahediIslamNadim/cyber-audit-agent.git
@@ -100,8 +80,7 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 
-cp .env.example .env
-nano .env   # Configure FREELLM_BASE_URL (or CUSTOM_LLM_URL / GEMINI_API_KEY), JWT_SECRET_KEY, ADMIN_PASSWORD
-
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
+
+Log in at `http://your-domain/login` (check terminal logs on first run if `ADMIN_PASSWORD` was not pre-set in `.env`), then click **⚙ Setup** to finish configuring everything right in the browser.
