@@ -6,7 +6,8 @@ from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
-ENV_PATH = Path(".env").resolve()
+# Always anchor .env to the project root directory regardless of caller CWD
+ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 SECRET_KEYS: Set[str] = {
     "FREELLM_API_KEY",
