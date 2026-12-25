@@ -42,7 +42,7 @@ def _get_jwt_secret() -> str:
 
 def get_jwt_expire_minutes() -> int:
     try:
-        return max(15, int(os.getenv("JWT_EXPIRE_MINUTES", "720")))
+        return max(15, int(os.getenv("JWT_EXPIRE_MINUTES", "720") or "720"))
     except ValueError:
         return 720
 
@@ -51,7 +51,7 @@ def is_cookie_secure() -> bool:
     return os.getenv("COOKIE_SECURE", "false").lower() == "true"
 
 
-# --- PBKDF2-HMAC-SHA256 Password Hashing (Zero native C-build dependencies) ---
+# --- PBKDF2-HMAC-SHA256 Password Hashing ---
 
 def hash_password(plain_password: str) -> str:
     salt = secrets.token_hex(16)
@@ -101,19 +101,29 @@ def bootstrap_admin_user() -> None:
 # --- Rate Limiting ---
 
 def get_client_ip(request: Request) -> str:
+    """
+    Extracts client IP safely behind Nginx.
+    Prioritizes X-Real-IP (overwritten by Nginx with $remote_addr) so attackers cannot
+    spoof X-Forwarded-For to bypass login brute-force rate limiting.
+    """
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip and real_ip.strip():
+        return real_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 
 def check_login_rate_limit(ip: str) -> Tuple[bool, int]:
     now = time.time()
     recent = [ts for ts in _FAILED_LOGINS[ip] if now - ts < LOCKOUT_WINDOW_SECONDS]
-    _FAILED_LOGINS[ip] = recent
+    if recent:
+        _FAILED_LOGINS[ip] = recent
+    else:
+        _FAILED_LOGINS.pop(ip, None)
     if len(recent) >= MAX_FAILED_ATTEMPTS:
         retry_after = int(LOCKOUT_WINDOW_SECONDS - (now - recent[0]))
         return False, max(1, retry_after)

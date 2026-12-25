@@ -74,7 +74,7 @@ def _safe_read_source(file_path: str) -> str:
         return ""
     base = Path(os.getenv("TARGET_AUDIT_DIR", "./sample_code")).resolve()
     candidate = (base / file_path).resolve()
-    if not str(candidate).startswith(str(base)):
+    if not candidate.is_relative_to(base):
         return ""
     if not candidate.exists() or not candidate.is_file():
         return ""

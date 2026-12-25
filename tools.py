@@ -58,7 +58,7 @@ def read_code_file(relative_path: str) -> Dict[str, Any]:
     base = _safe_base_dir()
     target = (base / relative_path).resolve()
 
-    if not str(target).startswith(str(base)):
+    if not target.is_relative_to(base):
         return {"error": "Access denied: path outside TARGET_AUDIT_DIR."}
     if not target.exists() or not target.is_file():
         return {"error": f"File not found: {relative_path}"}

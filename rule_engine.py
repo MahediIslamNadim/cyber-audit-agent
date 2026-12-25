@@ -206,7 +206,6 @@ class YAMLRuleEngine:
         if not rule_id or not name or not patterns:
             raise ValueError("Fields 'id', 'name', and at least one regex 'pattern' are required.")
 
-        # Validate all regex patterns before saving
         for pat in patterns:
             try:
                 re.compile(pat)
@@ -238,7 +237,7 @@ class YAMLRuleEngine:
         }
 
         target_path = (self.rules_dir / clean_file).resolve()
-        if not str(target_path).startswith(str(self.rules_dir)):
+        if not target_path.is_relative_to(self.rules_dir):
             raise ValueError("Access denied: path outside RULES_DIR.")
 
         existing_doc: Dict[str, Any] = {"rules": []}
@@ -247,7 +246,6 @@ class YAMLRuleEngine:
             if isinstance(loaded, dict) and isinstance(loaded.get("rules"), list):
                 existing_doc = loaded
 
-        # Replace existing rule with same ID or append new
         existing_doc["rules"] = [r for r in existing_doc["rules"] if str(r.get("id")) != rule_id]
         existing_doc["rules"].append(new_entry)
 

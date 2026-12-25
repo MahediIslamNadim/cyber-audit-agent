@@ -1,8 +1,10 @@
 import database
+import tools
 from auth import hash_password, verify_password, create_access_token, decode_access_token
 from rule_engine import YAMLRuleEngine
 from action_executor import _validate_action
 from sarif_export import build_sarif_report
+from tool_installer import _normalize_args
 
 
 def test_password_hashing_and_jwt():
@@ -18,12 +20,35 @@ def test_password_hashing_and_jwt():
     assert payload["role"] == "admin"
 
 
+def test_path_traversal_prefix_bypass_blocked(tmp_path, monkeypatch):
+    safe_dir = tmp_path / "sample_code"
+    sibling_dir = tmp_path / "sample_code_secret"
+    safe_dir.mkdir()
+    sibling_dir.mkdir()
+    (safe_dir / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    (sibling_dir / "keys.env").write_text("SECRET=123\n", encoding="utf-8")
+
+    monkeypatch.setenv("TARGET_AUDIT_DIR", str(safe_dir))
+
+    ok_res = tools.read_code_file("ok.py")
+    assert "content" in ok_res
+
+    bypass_res = tools.read_code_file("../sample_code_secret/keys.env")
+    assert "error" in bypass_res
+    assert "Access denied" in bypass_res["error"]
+
+
+def test_tool_args_normalization():
+    assert _normalize_args(["-tuln", "-p"]) == ["-tuln", "-p"]
+    assert _normalize_args("-tuln --numeric") == ["-tuln", "--numeric"]
+    assert _normalize_args(None) == []
+
+
 def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
     test_db = str(tmp_path / "test_audit.db")
     monkeypatch.setattr(database, "DB_NAME", test_db)
     database.init_db()
 
-    # 1. Brand new issue
     first = database.upsert_bug_issue(
         title="SQL Injection in login",
         category="OWASP-Injection",
@@ -37,7 +62,6 @@ def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
     assert first["outcome"] == "new"
     assert first["status"] == "open"
 
-    # 2. Same issue in next cycle -> deduplicated
     dup = database.upsert_bug_issue(
         title="SQL Injection in login",
         category="OWASP-Injection",
@@ -51,7 +75,6 @@ def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
     assert dup["outcome"] == "duplicate"
     assert dup["id"] == first["id"]
 
-    # 3. Mark as False Positive -> suppressed on next cycle
     assert database.update_bug_issue_status(first["id"], "false_positive", "admin") is True
     fp_res = database.upsert_bug_issue(
         title="SQL Injection in login",
@@ -65,7 +88,6 @@ def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
     )
     assert fp_res["outcome"] == "suppressed_fp"
 
-    # 4. Mark as Resolved, then reappear -> Regression reopened
     assert database.update_bug_issue_status(first["id"], "resolved", "admin") is True
     reg_res = database.upsert_bug_issue(
         title="SQL Injection in login",
@@ -100,19 +122,16 @@ def test_yaml_rule_engine_code_and_log_scans():
 
 
 def test_hitl_guardrails_block_unsafe_targets():
-    # Must never allow blocking loopback or private IPs
     ok_loopback, _ = _validate_action("block_ip", "127.0.0.1")
     assert ok_loopback is False
 
     ok_private, _ = _validate_action("block_ip", "192.168.1.10")
     assert ok_private is False
 
-    # Public IP is valid for queueing
     ok_public, norm = _validate_action("block_ip", "198.51.100.77")
     assert ok_public is True
     assert norm == "198.51.100.77"
 
-    # System PIDs <= 100 must be rejected
     ok_sys_pid, _ = _validate_action("kill_process", "1")
     assert ok_sys_pid is False
 

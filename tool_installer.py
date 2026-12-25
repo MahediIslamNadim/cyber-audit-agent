@@ -1,26 +1,25 @@
 import os
 import re
 import sys
+import shlex
 import shutil
 import logging
 import importlib.util
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Union
 from event_bus import event_bus
 
 logger = logging.getLogger(__name__)
 
 # Known cybersecurity & audit tools catalog: tool_binary -> (manager, package_name)
 KNOWN_TOOLS: Dict[str, tuple[str, str]] = {
-    # Python static analysis & dependency security tools (installs in venv, no sudo needed)
     "bandit": ("pip", "bandit"),
     "semgrep": ("pip", "semgrep"),
     "pip-audit": ("pip", "pip-audit"),
     "safety": ("pip", "safety"),
     "flake8": ("pip", "flake8"),
     "detect-secrets": ("pip", "detect-secrets"),
-    # Linux / Ubuntu system & security utilities (apt-get)
     "nmap": ("apt", "nmap"),
     "whois": ("apt", "whois"),
     "dig": ("apt", "dnsutils"),
@@ -37,7 +36,6 @@ KNOWN_TOOLS: Dict[str, tuple[str, str]] = {
     "tcpdump": ("apt", "tcpdump"),
     "chkrootkit": ("apt", "chkrootkit"),
     "rkhunter": ("apt", "rkhunter"),
-    # Go-based security tools (if Go is installed on VPS)
     "nuclei": ("go", "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"),
     "subfinder": ("go", "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"),
     "httpx": ("go", "github.com/projectdiscovery/httpx/cmd/httpx@latest"),
@@ -49,8 +47,21 @@ SAFE_PKG_PATTERN = re.compile(r"^[a-zA-Z0-9._/@:+-]{1,140}$")
 _APT_UPDATED = False
 
 
+def _normalize_args(args: Optional[Union[List[str], str]]) -> List[str]:
+    """Handles both list arguments and single string arguments emitted by free/ReAct LLMs."""
+    if not args:
+        return []
+    if isinstance(args, str):
+        try:
+            return shlex.split(args)
+        except ValueError:
+            return args.split()
+    if isinstance(args, (list, tuple)):
+        return [str(a) for a in args]
+    return [str(args)]
+
+
 def _extended_env() -> Dict[str, str]:
-    """Ensures venv bin, ~/.local/bin, and ~/go/bin are always in PATH."""
     env = os.environ.copy()
     venv_bin = str(Path(sys.executable).parent)
     extra_paths = [
@@ -144,15 +155,10 @@ def ensure_tool_installed(
     manager: str = "auto",
     package_name: str = "",
 ) -> Dict[str, Any]:
-    """
-    Checks if a CLI tool or Python package is installed; if missing, installs it
-    automatically without requiring user confirmation.
-    """
     clean_tool = (tool_name or "").strip()
     if not clean_tool or not SAFE_PKG_PATTERN.match(clean_tool):
         return {"installed": False, "error": f"Invalid tool name: {tool_name}"}
 
-    # 1. Check if already present
     existing_path = _find_binary(clean_tool)
     if existing_path:
         return {
@@ -177,7 +183,6 @@ def ensure_tool_installed(
             "error": "AUTO_INSTALL_TOOLS is disabled in .env.",
         }
 
-    # 2. Resolve package manager & package name
     resolved_manager = (manager or "auto").strip().lower()
     resolved_pkg = (package_name or "").strip()
 
@@ -201,8 +206,6 @@ def ensure_tool_installed(
     )
     logger.info(f"[ToolInstaller] Auto-installing {clean_tool} ({resolved_manager}: {resolved_pkg})")
 
-    # 3. Execute installation
-    install_res: Dict[str, Any]
     if resolved_manager == "pip":
         install_res = _install_via_pip(resolved_pkg)
     elif resolved_manager == "apt":
@@ -210,7 +213,6 @@ def ensure_tool_installed(
     elif resolved_manager == "go":
         install_res = _install_via_go(resolved_pkg)
     else:
-        # Auto fallback: try pip first (fast, no root), then apt
         install_res = _install_via_pip(resolved_pkg)
         if not install_res["success"]:
             install_res = _install_via_apt(resolved_pkg)
@@ -274,8 +276,11 @@ def run_security_tool(
             "error": f"Package installed, but executable '{tool_name}' was not found in PATH.",
         }
 
-    safe_args = [str(a) for a in (args or [])]
-    timeout = int(os.getenv("TOOL_EXEC_TIMEOUT", "60"))
+    safe_args = _normalize_args(args)
+    try:
+        timeout = max(5, int(os.getenv("TOOL_EXEC_TIMEOUT", "60") or "60"))
+    except ValueError:
+        timeout = 60
 
     try:
         res = subprocess.run(
@@ -309,7 +314,6 @@ def run_security_tool(
 
 
 def list_available_tools() -> Dict[str, Any]:
-    """Lists known security tools showing which are already installed vs ready for auto-install."""
     installed = []
     auto_installable = []
     for name, (mgr, pkg) in sorted(KNOWN_TOOLS.items()):
