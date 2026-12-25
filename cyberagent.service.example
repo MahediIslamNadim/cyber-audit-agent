@@ -1,0 +1,20 @@
+[Unit]
+Description=Cybersecurity AI Audit Agent (15-Min Auto Loop)
+After=network.target
+
+[Service]
+User=cyberagent
+Group=cyberagent
+WorkingDirectory=/home/cyberagent/cyber-audit-agent
+Environment="PATH=/home/cyberagent/cyber-audit-agent/venv/bin"
+ExecStart=/home/cyberagent/cyber-audit-agent/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000
+Restart=always
+RestartSec=5
+
+# Security Hardening (No Docker)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

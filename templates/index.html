@@ -15,39 +15,49 @@
       --yellow: #f59e0b;
       --red: #ef4444;
       --blue: #3b82f6;
+      --purple: #a855f7;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 24px; max-width: 1100px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 24px; }
+    body { background: var(--bg); color: var(--text); padding: 24px; max-width: 1150px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
     h1 { font-size: 1.5rem; }
-    .badge { padding: 6px 14px; border-radius: 999px; font-weight: 600; font-size: 0.85rem; text-transform: uppercase; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .badge { padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 0.82rem; text-transform: uppercase; }
     .state-running { background: rgba(34, 197, 94, 0.2); color: var(--green); border: 1px solid var(--green); }
+    .state-sleeping { background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid var(--blue); }
     .state-paused { background: rgba(245, 158, 11, 0.2); color: var(--yellow); border: 1px solid var(--yellow); }
     .state-stopped, .state-stopping { background: rgba(239, 68, 68, 0.2); color: var(--red); border: 1px solid var(--red); }
-    .controls { display: flex; gap: 12px; margin-bottom: 20px; flex-wrap: wrap; }
-    button { padding: 10px 20px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.95rem; transition: opacity 0.2s; }
+    .controls { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; }
+    button { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.92rem; transition: opacity 0.2s; }
     button:hover { opacity: 0.88; }
     .btn-start { background: var(--green); }
     .btn-pause { background: var(--yellow); color: #111; }
     .btn-stop { background: var(--red); }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+    .btn-now { background: var(--blue); }
+    .activity-bar { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.92rem; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 24px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
-    .label { color: var(--muted); font-size: 0.85rem; margin-bottom: 6px; }
-    .value { font-size: 1.4rem; font-weight: 700; }
-    .error-box { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 20px; display: none; }
+    .label { color: var(--muted); font-size: 0.82rem; margin-bottom: 6px; }
+    .value { font-size: 1.35rem; font-weight: 700; }
+    .error-box { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 18px; display: none; }
     .finding { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
-    .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+    .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
+    .tools-row { margin-bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
+    .tool-pill { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; }
     .sev { padding: 3px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 700; }
     .sev-HIGH { background: rgba(239, 68, 68, 0.25); color: #f87171; }
     .sev-MEDIUM { background: rgba(245, 158, 11, 0.25); color: #fbbf24; }
     .sev-LOW { background: rgba(59, 130, 246, 0.25); color: #60a5fa; }
     .sev-INFO { background: rgba(147, 163, 199, 0.2); color: #cbd5e1; }
-    pre { white-space: pre-wrap; word-wrap: break-word; font-size: 0.9rem; line-height: 1.5; color: #d8e1f8; }
+    pre { white-space: pre-wrap; word-wrap: break-word; font-size: 0.9rem; line-height: 1.55; color: #d8e1f8; }
   </style>
 </head>
 <body>
   <header>
-    <h1>Cybersecurity AI Audit Agent</h1>
+    <div>
+      <h1>Cybersecurity AI Audit Agent</h1>
+      <div class="sub">Full Automation Mode &bull; Auto-runs every <span id="intervalLabel">15</span> minutes until stopped</div>
+    </div>
     <span id="stateBadge" class="badge state-stopped">STOPPED</span>
   </header>
 
@@ -55,6 +65,12 @@
     <button class="btn-start" onclick="sendAction('start')">Start / Resume</button>
     <button class="btn-pause" onclick="sendAction('pause')">Pause</button>
     <button class="btn-stop" onclick="sendAction('stop')">Stop</button>
+    <button class="btn-now" onclick="sendAction('run-now')">Run Now</button>
+  </div>
+
+  <div class="activity-bar">
+    <div><strong>Live Activity:</strong> <span id="activityText">Idle</span></div>
+    <div><strong>Last Completed:</strong> <span id="lastRunText">Never</span></div>
   </div>
 
   <div id="errorBox" class="error-box"></div>
@@ -65,7 +81,11 @@
       <div id="stateText" class="value">stopped</div>
     </div>
     <div class="card">
-      <div class="label">Total Iterations</div>
+      <div class="label">Next Auto-Run In</div>
+      <div id="countdownText" class="value">--:--</div>
+    </div>
+    <div class="card">
+      <div class="label">Total Cycles</div>
       <div id="iterCount" class="value">0</div>
     </div>
     <div class="card">
@@ -85,8 +105,15 @@
 
     function escapeHtml(text) {
       const div = document.createElement("div");
-      div.textContent = text;
+      div.textContent = text || "";
       return div.innerHTML;
+    }
+
+    function formatTime(sec) {
+      if (!sec || sec <= 0) return "00:00";
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
     }
 
     async function fetchStatus() {
@@ -98,9 +125,14 @@
         badge.textContent = data.state.toUpperCase();
         badge.className = `badge state-${data.state}`;
 
+        document.getElementById("intervalLabel").textContent = data.interval_minutes;
         document.getElementById("stateText").textContent = data.state;
+        document.getElementById("activityText").textContent = data.activity;
+        document.getElementById("lastRunText").textContent = data.last_run_at || "Never";
         document.getElementById("iterCount").textContent = data.iterations;
         document.getElementById("findingCount").textContent = data.findings.length;
+        document.getElementById("countdownText").textContent =
+          data.state === "running" ? "Running..." : formatTime(data.next_run_in_seconds);
 
         const errBox = document.getElementById("errorBox");
         if (data.last_error) {
@@ -112,31 +144,41 @@
 
         const list = document.getElementById("findingsList");
         if (!data.findings.length) {
-          list.innerHTML = `<div class="card" style="color: var(--muted);">No reports yet. Click <strong>Start / Resume</strong> to begin continuous auditing.</div>`;
+          list.innerHTML = `<div class="card" style="color: var(--muted);">No reports yet. Agent will auto-run every ${data.interval_minutes} minutes, or click <strong>Run Now</strong>.</div>`;
           return;
         }
 
-        list.innerHTML = data.findings.map(f => `
-          <div class="finding">
-            <div class="finding-header">
-              <div>
-                <strong>#${f.iteration}</strong> &mdash; <span>${escapeHtml(f.target)}</span>
+        list.innerHTML = data.findings.map(f => {
+          const tools = (f.tools_used || "")
+            .split(",")
+            .map(t => t.trim())
+            .filter(Boolean)
+            .map(t => `<span class="tool-pill">${escapeHtml(t)}</span>`)
+            .join("");
+
+          return `
+            <div class="finding">
+              <div class="finding-header">
+                <div>
+                  <strong>Cycle #${f.iteration}</strong> &mdash; <span>${escapeHtml(f.target)}</span>
+                </div>
+                <div>
+                  <span class="sev sev-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
+                  <span style="color: var(--muted); font-size: 0.8rem; margin-left: 8px;">${escapeHtml(f.created_at)}</span>
+                </div>
               </div>
-              <div>
-                <span class="sev sev-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
-                <span style="color: var(--muted); font-size: 0.8rem; margin-left: 8px;">${escapeHtml(f.created_at)}</span>
-              </div>
+              ${tools ? `<div class="tools-row">${tools}</div>` : ""}
+              <pre>${escapeHtml(f.report)}</pre>
             </div>
-            <pre>${escapeHtml(f.report)}</pre>
-          </div>
-        `).join("");
+          `;
+        }).join("");
       } catch (err) {
         console.error("Status poll failed:", err);
       }
     }
 
     fetchStatus();
-    setInterval(fetchStatus, 3000);
+    setInterval(fetchStatus, 2000);
   </script>
 </body>
 </html>

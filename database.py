@@ -14,26 +14,41 @@ def init_db() -> None:
             iteration INTEGER NOT NULL,
             target TEXT NOT NULL,
             severity TEXT NOT NULL,
+            tools_used TEXT DEFAULT '',
             report TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
     """)
+
+    # Migration safety for existing databases created before tools_used column existed
+    cursor.execute("PRAGMA table_info(findings)")
+    existing_cols = {row[1] for row in cursor.fetchall()}
+    if "tools_used" not in existing_cols:
+        cursor.execute("ALTER TABLE findings ADD COLUMN tools_used TEXT DEFAULT ''")
+
     conn.commit()
     conn.close()
 
 
-def save_finding(iteration: int, target: str, severity: str, report: str) -> None:
+def save_finding(
+    iteration: int,
+    target: str,
+    severity: str,
+    report: str,
+    tools_used: str = "",
+) -> None:
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute(
         """
-        INSERT INTO findings (iteration, target, severity, report, created_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO findings (iteration, target, severity, tools_used, report, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
         (
             iteration,
             target,
             severity,
+            tools_used,
             report,
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         ),
