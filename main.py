@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
-from database import init_db, get_recent_findings
+from database import init_db, get_recent_findings, get_learned_patterns
 from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
@@ -46,8 +46,14 @@ async def stop_agent():
     return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
+@app.get("/api/patterns")
+async def list_patterns():
+    return {"patterns": get_learned_patterns(limit=50)}
+
+
 @app.get("/api/status")
 async def get_status():
+    patterns = get_learned_patterns(limit=25)
     return {
         "state": orchestrator.state,
         "activity": orchestrator.current_activity,
@@ -55,5 +61,7 @@ async def get_status():
         "last_run_at": orchestrator.last_run_at,
         "last_error": orchestrator.last_error,
         "agents": orchestrator.agent_statuses,
+        "patterns": patterns,
+        "patterns_count": len(patterns),
         "findings": get_recent_findings(limit=30),
     }

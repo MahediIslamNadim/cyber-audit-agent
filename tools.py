@@ -3,6 +3,7 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, List
+from database import get_regex_patterns
 
 SUPPORTED_EXTENSIONS = {
     ".py", ".js", ".ts", ".php", ".html", ".sql",
@@ -79,6 +80,47 @@ def scan_file_for_secrets(relative_path: str) -> Dict[str, Any]:
     return {"file": relative_path, "secret_matches": matches, "count": len(matches)}
 
 
+def scan_with_learned_patterns(relative_path: str) -> Dict[str, Any]:
+    """Scan a file using bug regex signatures learned by PatternLearnerAgent from prior cycles."""
+    file_data = read_code_file(relative_path)
+    if "error" in file_data:
+        return file_data
+
+    learned = get_regex_patterns()
+    if not learned:
+        return {"file": relative_path, "matches": [], "note": "No learned regex patterns stored yet."}
+
+    content = file_data["content"]
+    matches = []
+    for item in learned:
+        sig = item.get("regex_signature", "")
+        if not sig:
+            continue
+        try:
+            compiled = re.compile(sig, re.MULTILINE)
+            for m in compiled.finditer(content):
+                line_num = content[:m.start()].count("\n") + 1
+                matches.append(
+                    {
+                        "pattern_name": item["pattern_name"],
+                        "category": item["category"],
+                        "severity": item["severity"],
+                        "line": line_num,
+                    }
+                )
+                if len(matches) >= 30:
+                    break
+        except re.error:
+            continue
+
+    return {
+        "file": relative_path,
+        "patterns_checked": len(learned),
+        "matches": matches,
+        "count": len(matches),
+    }
+
+
 def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]:
     """Read the last N lines of whitelisted Ubuntu server logs (auth, nginx_error, nginx_access)."""
     allowed_logs = {
@@ -145,6 +187,7 @@ CODE_AUDIT_TOOLS = [
     list_audit_files,
     read_code_file,
     scan_file_for_secrets,
+    scan_with_learned_patterns,
 ]
 
 SERVER_MONITOR_TOOLS = [

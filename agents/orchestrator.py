@@ -12,6 +12,7 @@ from agents.base import AgentResult
 from agents.code_audit_agent import CodeAuditAgent
 from agents.server_monitor_agent import ServerMonitorAgent
 from agents.report_agent import ReportAgent
+from agents.pattern_learner_agent import PatternLearnerAgent
 
 load_dotenv()
 logging.basicConfig(
@@ -23,9 +24,9 @@ logger = logging.getLogger(__name__)
 
 class MultiAgentOrchestrator:
     """
-    Phase 1 Modular Multi-Agent Core:
-    Coordinates CodeAuditAgent, ServerMonitorAgent, and ReportAgent in a
-    continuous, resilient loop with Start / Pause / Stop controls.
+    Modular Multi-Agent Core with Bug Pattern Learning:
+    Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, and PatternLearnerAgent
+    in a continuous, resilient loop with Start / Pause / Stop controls.
     """
 
     def __init__(self):
@@ -55,12 +56,14 @@ class MultiAgentOrchestrator:
         self.code_agent = CodeAuditAgent(model_name=self.model_name, max_tool_steps=self.max_tool_steps)
         self.server_agent = ServerMonitorAgent(model_name=self.model_name, max_tool_steps=self.max_tool_steps)
         self.report_agent = ReportAgent(model_name=self.model_name)
+        self.pattern_agent = PatternLearnerAgent(model_name=self.model_name)
 
         # Live per-agent telemetry for the Web Dashboard
         self.agent_statuses: Dict[str, Dict[str, Any]] = {
             "CodeAuditAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": self.enable_code_audit},
             "ServerMonitorAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": self.enable_server_monitor},
             "ReportAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
+            "PatternLearnerAgent": {"status": "idle", "last_severity": "0 learned", "last_run": None, "enabled": True},
         }
 
     def _set_activity(self, msg: str) -> None:
@@ -109,7 +112,6 @@ class MultiAgentOrchestrator:
 
         sub_results: List[AgentResult] = await asyncio.gather(*coros)
 
-        # If all sub-agents failed with hard API errors, raise to trigger retry backoff
         if all(r.error for r in sub_results):
             raise RuntimeError("; ".join(f"{r.agent_name}: {r.error}" for r in sub_results))
 
@@ -130,7 +132,26 @@ class MultiAgentOrchestrator:
             self.agent_statuses["ReportAgent"]["status"] = "error"
             raise exc
 
-        # Step 3: Persist unified report + per-agent breakdown to SQLite
+        # Step 3: Extract & master reusable bug patterns via PatternLearnerAgent
+        self.agent_statuses["PatternLearnerAgent"]["status"] = "running"
+        try:
+            learn_stats = await asyncio.to_thread(
+                self.pattern_agent.learn_from_report,
+                self.client,
+                cycle_num,
+                final_report,
+                self._set_activity,
+            )
+            self.agent_statuses["PatternLearnerAgent"]["status"] = "done"
+            self.agent_statuses["PatternLearnerAgent"]["last_severity"] = (
+                f"+{learn_stats['new_patterns']} new / {learn_stats['reinforced_patterns']} reinforced"
+            )
+            self.agent_statuses["PatternLearnerAgent"]["last_run"] = datetime.now().strftime("%H:%M:%S")
+        except Exception as exc:
+            logger.error(f"[PatternLearnerAgent] Cycle #{cycle_num} error: {exc}")
+            self.agent_statuses["PatternLearnerAgent"]["status"] = "error"
+
+        # Step 4: Persist unified report + per-agent breakdown to SQLite
         all_tools = sorted({t for r in sub_results for t in r.tools_used})
         breakdown = [
             {
