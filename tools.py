@@ -4,6 +4,11 @@ import subprocess
 from pathlib import Path
 from typing import Dict, Any, List
 from database import get_regex_patterns
+from tool_installer import (
+    ensure_tool_installed,
+    run_security_tool,
+    list_available_tools,
+)
 
 SUPPORTED_EXTENSIONS = {
     ".py", ".js", ".ts", ".php", ".html", ".sql",
@@ -152,18 +157,8 @@ def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]
 
 
 def check_open_ports() -> Dict[str, Any]:
-    """Inspect listening TCP/UDP sockets on the local VPS using ss -tuln (read-only)."""
-    try:
-        res = subprocess.run(
-            ["ss", "-tuln"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=False,
-        )
-        return {"command": "ss -tuln", "output": (res.stdout or res.stderr).strip()[:4000]}
-    except Exception as exc:
-        return {"error": f"Could not inspect ports: {exc}"}
+    """Inspect listening TCP/UDP sockets on the local VPS using ss -tuln (auto-installs iproute2 if missing)."""
+    return run_security_tool("ss", ["-tuln"])
 
 
 def check_top_processes() -> Dict[str, Any]:
@@ -182,19 +177,25 @@ def check_top_processes() -> Dict[str, Any]:
         return {"error": f"Could not inspect processes: {exc}"}
 
 
-# Scoped tool registries per specialized agent
+# Scoped tool registries per specialized agent (with autonomous auto-install support)
 CODE_AUDIT_TOOLS = [
     list_audit_files,
     read_code_file,
     scan_file_for_secrets,
     scan_with_learned_patterns,
+    list_available_tools,
+    ensure_tool_installed,
+    run_security_tool,
 ]
 
 SERVER_MONITOR_TOOLS = [
     check_server_logs,
     check_open_ports,
     check_top_processes,
+    list_available_tools,
+    ensure_tool_installed,
+    run_security_tool,
 ]
 
-AGENT_TOOLS = CODE_AUDIT_TOOLS + SERVER_MONITOR_TOOLS
+AGENT_TOOLS = list({fn.__name__: fn for fn in (CODE_AUDIT_TOOLS + SERVER_MONITOR_TOOLS)}.values())
 TOOL_MAP = {fn.__name__: fn for fn in AGENT_TOOLS}

@@ -1,6 +1,6 @@
 # Cybersecurity Multi-Agent Audit Platform
 
-A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **Real-Time WebSocket Streaming (Phase 2)** and **Adaptive Bug Pattern Learning**, built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 directly on an Ubuntu VPS (no Docker) with **Start / Pause / Stop** web controls.
+A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation**, built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 directly on an Ubuntu VPS (no Docker) with **Start / Pause / Stop** web controls.
 
 ---
 
@@ -21,11 +21,12 @@ flowchart TD
 
     DB -.->|"Feeds Learned Patterns & Regex Signatures"| CodeAgent
 
-    CodeAgent -->|"Function Calling + Live Tool Events"| CodeTools["Code Tools: list_audit_files, read_code_file, scan_file_for_secrets, scan_with_learned_patterns"]
-    ServerAgent -->|"Function Calling + Live Tool Events"| ServerTools["Server Tools: check_server_logs, check_open_ports, check_top_processes"]
+    CodeAgent -->|"Function Calling"| CodeTools["Code Tools + run_security_tool"]
+    ServerAgent -->|"Function Calling"| ServerTools["Server Tools + run_security_tool"]
 
-    CodeTools -->|"Stream Tool Calls"| EventBus
-    ServerTools -->|"Stream Tool Calls"| EventBus
+    CodeTools -->|"If Missing: Auto-Install (pip/apt/go)"| Installer["ToolInstaller (tool_installer.py)"]
+    ServerTools -->|"If Missing: Auto-Install (pip/apt/go)"| Installer
+    Installer -->|"Live Install Logs"| EventBus
 
     CodeTools --> CodeOut["Code Audit Findings"]
     ServerTools --> ServerOut["Server Telemetry Findings"]
@@ -40,45 +41,15 @@ flowchart TD
 
 ---
 
-## Continuous Loop & Control State Machine
+## Autonomous Tool Auto-Installer (`tool_installer.py`)
 
-```mermaid
-stateDiagram-v2
-    [*] --> Stopped
-    Stopped --> Running: POST /api/start (or AUTO_START=true)
-    Running --> Paused: POST /api/pause
-    Paused --> Running: POST /api/start (Resume)
-    Running --> Running: Cycle Complete -> Learn Patterns -> Stream WS -> Next Cycle
-    Running --> Running: API/Network Error -> Retry Backoff (No Auto-Stop)
-    Running --> Stopping: POST /api/stop
-    Paused --> Stopping: POST /api/stop
-    Stopping --> Stopped: Loop Exited Safely
-```
-
----
-
-## Project Structure
-
-```text
-cyber-audit-agent/
-├── agents/
-│   ├── __init__.py
-│   ├── base.py                   # Shared Gemini function-calling BaseAgent + live WS tool events
-│   ├── code_audit_agent.py       # Code auditor using OWASP checks + Learned Pattern Memory
-│   ├── server_monitor_agent.py   # Ubuntu VPS log, port & process monitor
-│   ├── report_agent.py           # Correlates sub-agent outputs into unified reports
-│   ├── pattern_learner_agent.py  # Extracts & reinforces reusable bug patterns + regex rules
-│   └── orchestrator.py           # Resilient continuous loop + Start/Pause/Stop + EventBus
-├── templates/
-│   └── index.html                # Live WebSocket Terminal + Multi-Agent Pipeline Dashboard
-├── event_bus.py                  # Thread-safe WebSocket ConnectionManager & event ring buffer
-├── tools.py                      # Scoped defensive tools (+ scan_with_learned_patterns)
-├── database.py                   # SQLite persistence (findings + learned_patterns)
-├── main.py                       # FastAPI web server, REST API & /ws/live WebSocket
-├── cyberagent.service.example    # Ubuntu systemd 24/7 background service template
-├── requirements.txt
-└── .env.example
-```
+When any agent calls `run_security_tool(tool_name, args)` or `ensure_tool_installed(tool_name)`:
+- Checks if the tool binary already exists in `PATH` (including Python `venv`, `~/.local/bin`, `~/go/bin`).
+- If missing, **automatically installs it without asking for user permission**:
+  - **Python tools (`pip` in venv, no sudo needed):** `bandit`, `semgrep`, `pip-audit`, `safety`, `flake8`, `detect-secrets`
+  - **Ubuntu system tools (`apt-get`):** `nmap`, `whois`, `dig`, `ss`, `lsof`, `jq`, `rg` (ripgrep), `lynis`, `nikto`, `sqlmap`, `tcpdump`, `chkrootkit`, `rkhunter`
+  - **Go tools (`go install`):** `nuclei`, `subfinder`, `httpx`, `ffuf`, `gobuster`
+- Streams live installation progress directly to the WebSocket dashboard terminal.
 
 ---
 
@@ -98,7 +69,9 @@ nano .env   # Add GEMINI_API_KEY and TARGET_AUDIT_DIR
 # Optional: allow reading /var/log/auth.log without root
 sudo usermod -aG adm cyberagent
 
+# Optional: allow unattended `apt-get` auto-installs for the non-root `cyberagent` user
+echo "cyberagent ALL=(ALL) NOPASSWD: /usr/bin/apt-get" | sudo tee /etc/sudoers.d/cyberagent-apt
+sudo chmod 0440 /etc/sudoers.d/cyberagent-apt
+
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-
-> **Nginx WebSocket Note:** Ensure your Nginx `location /` block includes `proxy_http_version 1.1;`, `proxy_set_header Upgrade $http_upgrade;`, and `proxy_set_header Connection "upgrade";` so `/ws/live` streams cleanly over HTTPS (`wss://`).
