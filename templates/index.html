@@ -32,7 +32,6 @@
     .btn-start { background: var(--green); }
     .btn-pause { background: var(--yellow); color: #111; }
     .btn-stop { background: var(--red); }
-    .btn-push { background: var(--purple); }
     .activity-bar { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.9rem; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 24px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
@@ -56,7 +55,7 @@
   <header>
     <div>
       <h1>Cybersecurity AI Audit Agent</h1>
-      <div class="sub">Continuous Audit Loop &bull; Auto-pushes reports to GitHub every <span id="pushIntervalLabel">15</span> minutes</div>
+      <div class="sub">Continuous Defensive Audit Loop &bull; Local SQLite Storage</div>
     </div>
     <span id="stateBadge" class="badge state-stopped">STOPPED</span>
   </header>
@@ -65,37 +64,27 @@
     <button class="btn-start" onclick="sendAction('start')">Start / Resume</button>
     <button class="btn-pause" onclick="sendAction('pause')">Pause</button>
     <button class="btn-stop" onclick="sendAction('stop')">Stop</button>
-    <button class="btn-push" onclick="sendAction('push-now')">Push to GitHub Now</button>
   </div>
 
   <div class="activity-bar">
     <div><strong>Agent Activity:</strong> <span id="activityText">Idle</span></div>
-    <div><strong>GitHub Sync:</strong> <span id="gitStatusText">Not pushed yet</span></div>
+    <div><strong>Last Completed:</strong> <span id="lastRunText">Never</span></div>
   </div>
 
   <div id="errorBox" class="error-box"></div>
-  <div id="gitErrorBox" class="error-box"></div>
 
   <div class="stats">
     <div class="card">
       <div class="label">Agent State</div>
       <div id="stateText" class="value">stopped</div>
-      <div class="mini">Last audit: <span id="lastRunText">Never</span></div>
     </div>
     <div class="card">
       <div class="label">Total Audit Cycles</div>
       <div id="iterCount" class="value">0</div>
-      <div class="mini">Findings saved: <span id="findingCount">0</span></div>
     </div>
     <div class="card">
-      <div class="label">Next GitHub Auto-Push</div>
-      <div id="pushCountdown" class="value">--:--</div>
-      <div class="mini">Branch: <span id="gitBranchText">main</span></div>
-    </div>
-    <div class="card">
-      <div class="label">GitHub Pushes</div>
-      <div id="totalPushes" class="value">0</div>
-      <div class="mini">Last push: <span id="lastPushText">Never</span></div>
+      <div class="label">Saved Findings</div>
+      <div id="findingCount" class="value">0</div>
     </div>
   </div>
 
@@ -114,18 +103,10 @@
       return div.innerHTML;
     }
 
-    function formatTime(sec) {
-      if (!sec || sec <= 0) return "00:00";
-      const m = Math.floor(sec / 60);
-      const s = sec % 60;
-      return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-    }
-
     async function fetchStatus() {
       try {
         const res = await fetch("/api/status");
         const data = await res.json();
-        const gs = data.github_sync || {};
 
         const badge = document.getElementById("stateBadge");
         badge.textContent = data.state.toUpperCase();
@@ -137,27 +118,12 @@
         document.getElementById("iterCount").textContent = data.iterations;
         document.getElementById("findingCount").textContent = data.findings.length;
 
-        document.getElementById("pushIntervalLabel").textContent = gs.interval_minutes ?? 15;
-        document.getElementById("gitStatusText").textContent = gs.last_push_status || "Idle";
-        document.getElementById("pushCountdown").textContent = gs.enabled ? formatTime(gs.next_push_in_seconds) : "OFF";
-        document.getElementById("gitBranchText").textContent = gs.branch || "main";
-        document.getElementById("totalPushes").textContent = gs.total_pushes ?? 0;
-        document.getElementById("lastPushText").textContent = gs.last_push_at || "Never";
-
         const errBox = document.getElementById("errorBox");
         if (data.last_error) {
           errBox.style.display = "block";
           errBox.textContent = `Agent Error (auto-retrying): ${data.last_error}`;
         } else {
           errBox.style.display = "none";
-        }
-
-        const gitErrBox = document.getElementById("gitErrorBox");
-        if (gs.last_push_error) {
-          gitErrBox.style.display = "block";
-          gitErrBox.textContent = `GitHub Push Error: ${gs.last_push_error}`;
-        } else {
-          gitErrBox.style.display = "none";
         }
 
         const list = document.getElementById("findingsList");

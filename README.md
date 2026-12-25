@@ -1,12 +1,11 @@
-# Cybersecurity AI Audit Agent (Continuous Loop + 15-Min GitHub Auto-Push)
+# Cybersecurity AI Audit Agent
 
-A full tool-calling Defensive Cybersecurity AI Agent built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 on an Ubuntu VPS (no Docker).
+A continuous-loop Defensive Cybersecurity AI Agent built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 on an Ubuntu VPS (no Docker) with **Start / Pause / Stop** web controls.
 
-## How It Works
-1. **Continuous AI Audit Loop (`agent_engine.py`):** Continuously hunts for code vulnerabilities, hardcoded secrets, open ports, and suspicious logs in an endless loop until you click **Pause** or **Stop**. Never auto-stops on API/network errors.
-2. **15-Minute Automatic GitHub Push (`github_sync.py`):** Every **15 minutes** (`GITHUB_PUSH_INTERVAL_MINUTES=15`), automatically exports all findings to `reports/audit_summary.md` and `reports/findings.json`, commits them, and runs `git push origin main`.
-   - Stages **only** `reports/` so `.env` and `*.db` are never pushed.
-   - Includes a **Push to GitHub Now** button and live countdown timer in the Web Dashboard.
+## Features
+- **Continuous Resilient Loop (`agent_engine.py`):** Runs continuously until manually paused or stopped; automatically retries on transient API/network errors.
+- **Defensive Tool-Calling (`tools.py`):** Inspects authorized local source files, scans for hardcoded secrets, checks server logs, listening ports, and top processes.
+- **Local Storage Only (`database.py`):** All findings are saved locally in `audit_reports.db` and displayed on the Web Dashboard.
 
 ## VPS Setup (Ubuntu, No Docker)
 
@@ -20,29 +19,6 @@ pip install -r requirements.txt
 
 cp .env.example .env
 nano .env   # Add GEMINI_API_KEY and TARGET_AUDIT_DIR
-```
 
-### Configure Non-Interactive Git Push on VPS (Required for 15-Min Auto-Push)
-
-Set your Git identity inside the repo:
-```bash
-git config user.name "Cyber Audit Agent"
-git config user.email "agent@yourdomain.com"
-```
-
-Then authenticate GitHub on your VPS using **either** an SSH deploy key (recommended) or a Personal Access Token:
-```bash
-# Option A: SSH Key (Recommended)
-ssh-keygen -t ed25519 -C "vps-cyber-agent" -f ~/.ssh/id_ed25519 -N ""
-cat ~/.ssh/id_ed25519.pub
-# Add this public key to GitHub -> Repo Settings -> Deploy Keys (Enable Write Access)
-git remote set-url origin git@github.com:MahediIslamNadim/cyber-audit-agent.git
-
-# Test push once
-git push origin main
-```
-
-### Run the Server
-```bash
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
