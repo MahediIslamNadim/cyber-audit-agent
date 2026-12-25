@@ -15,6 +15,7 @@ from agents.code_audit_agent import CodeAuditAgent
 from agents.server_monitor_agent import ServerMonitorAgent
 from agents.report_agent import ReportAgent
 from agents.pattern_learner_agent import PatternLearnerAgent
+from agents.triage_patch_agent import FindingTriageAgent, AutoPatchAgent
 
 load_dotenv()
 logging.basicConfig(
@@ -26,8 +27,9 @@ logger = logging.getLogger(__name__)
 
 class MultiAgentOrchestrator:
     """
-    Modular Multi-Agent Core powered by Universal LLMRouter (freellmapi / custom_http / gemini):
-    Supports live hot-reload from the Web Setup UI without server restart.
+    Modular Multi-Agent Core with Deduplication, False Positive Suppression, and Auto-Patch Diff:
+    Coordinates CodeAuditAgent, ServerMonitorAgent, ReportAgent, FindingTriageAgent,
+    AutoPatchAgent, and PatternLearnerAgent in a resilient continuous loop.
     """
 
     def __init__(self):
@@ -47,12 +49,12 @@ class MultiAgentOrchestrator:
             "CodeAuditAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
             "ServerMonitorAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
             "ReportAgent": {"status": "idle", "last_severity": "-", "last_run": None, "enabled": True},
+            "FindingTriageAgent": {"status": "idle", "last_severity": "0 new", "last_run": None, "enabled": True},
             "PatternLearnerAgent": {"status": "idle", "last_severity": "0 learned", "last_run": None, "enabled": True},
         }
         self.reload_config()
 
     def reload_config(self) -> None:
-        """Reloads runtime loop and agent toggles from os.environ (live from Web Setup UI)."""
         self.loop_delay_seconds: int = int(os.getenv("LOOP_DELAY_SECONDS", "15"))
         self.retry_seconds: int = int(os.getenv("ERROR_RETRY_SECONDS", "20"))
         self.max_tool_steps: int = int(os.getenv("MAX_TOOL_STEPS", "6"))
@@ -62,6 +64,8 @@ class MultiAgentOrchestrator:
         self.code_agent = CodeAuditAgent(max_tool_steps=self.max_tool_steps)
         self.server_agent = ServerMonitorAgent(max_tool_steps=self.max_tool_steps)
         self.report_agent = ReportAgent()
+        self.triage_agent = FindingTriageAgent()
+        self.patch_agent = AutoPatchAgent()
         self.pattern_agent = PatternLearnerAgent()
 
         self.agent_statuses["CodeAuditAgent"]["enabled"] = self.enable_code_audit
@@ -153,6 +157,7 @@ class MultiAgentOrchestrator:
             level="system",
         )
 
+        # Step 1: Concurrent CodeAuditAgent + ServerMonitorAgent
         coros = []
         if self.enable_code_audit:
             coros.append(self._run_sub_agent("CodeAuditAgent", self.code_agent.execute_cycle, cycle_num))
@@ -167,6 +172,7 @@ class MultiAgentOrchestrator:
         if all(r.error for r in sub_results):
             raise RuntimeError("; ".join(f"{r.agent_name}: {r.error}" for r in sub_results))
 
+        # Step 2: ReportAgent correlation
         self.agent_statuses["ReportAgent"]["status"] = "running"
         self._broadcast_state()
         event_bus.emit(
@@ -198,6 +204,39 @@ class MultiAgentOrchestrator:
             self._broadcast_state()
             raise exc
 
+        # Step 3: Finding Deduplication (Fingerprint Hash) + Auto-Patch for HIGH new/regression issues
+        triage_stats = {"new": 0, "duplicate": 0, "suppressed_fp": 0, "regression": 0, "actionable_ids": [], "high_new_ids": []}
+        self.agent_statuses["FindingTriageAgent"]["status"] = "running"
+        self._broadcast_state()
+        try:
+            triage_stats = await asyncio.to_thread(
+                self.triage_agent.triage_report,
+                self.router,
+                cycle_num,
+                final_report,
+                self._set_activity,
+            )
+            self.agent_statuses["FindingTriageAgent"]["status"] = "done"
+            self.agent_statuses["FindingTriageAgent"]["last_severity"] = (
+                f"+{triage_stats['new']} new / {triage_stats['duplicate']} dup / {triage_stats['suppressed_fp']} FP"
+            )
+            self.agent_statuses["FindingTriageAgent"]["last_run"] = datetime.now().strftime("%H:%M:%S")
+            self._broadcast_state()
+
+            # Auto-generate Unified Diff patches for newly detected HIGH severity issues (up to 2 per cycle)
+            for high_id in triage_stats.get("high_new_ids", [])[:2]:
+                await asyncio.to_thread(
+                    self.patch_agent.generate_patch_for_issue,
+                    self.router,
+                    high_id,
+                    self._set_activity,
+                )
+        except Exception as exc:
+            logger.error(f"[FindingTriageAgent] Cycle #{cycle_num} error: {exc}")
+            self.agent_statuses["FindingTriageAgent"]["status"] = "error"
+            self._broadcast_state()
+
+        # Step 4: PatternLearnerAgent
         self.agent_statuses["PatternLearnerAgent"]["status"] = "running"
         self._broadcast_state()
         try:
@@ -224,24 +263,12 @@ class MultiAgentOrchestrator:
                     ),
                     level="pattern",
                 )
-            else:
-                event_bus.emit(
-                    event_type="agent_done",
-                    source="PatternLearnerAgent",
-                    message="No new bug patterns extracted this cycle.",
-                    level="info",
-                )
         except Exception as exc:
             logger.error(f"[PatternLearnerAgent] Cycle #{cycle_num} error: {exc}")
             self.agent_statuses["PatternLearnerAgent"]["status"] = "error"
             self._broadcast_state()
-            event_bus.emit(
-                event_type="agent_error",
-                source="PatternLearnerAgent",
-                message=f"Pattern extraction failed: {exc}",
-                level="error",
-            )
 
+        # Step 5: Persist unified report to SQLite
         all_tools = sorted({t for r in sub_results for t in r.tools_used})
         breakdown = [
             {
@@ -264,13 +291,36 @@ class MultiAgentOrchestrator:
             agent_breakdown=json.dumps(breakdown),
         )
 
-        await asyncio.to_thread(
-            telegram_notifier.send_finding_alert,
-            cycle_num,
-            final_report.severity,
-            target_label,
-            final_report.summary,
+        # Step 6: Smart Deduplicated Telegram Alerting
+        # Skip spamming Telegram if every detected issue was already a duplicate or marked False Positive
+        total_triaged = (
+            triage_stats["new"]
+            + triage_stats["duplicate"]
+            + triage_stats["suppressed_fp"]
+            + triage_stats["regression"]
         )
+        should_alert = (
+            len(triage_stats["actionable_ids"]) > 0
+            or total_triaged == 0
+        )
+        if should_alert:
+            await asyncio.to_thread(
+                telegram_notifier.send_finding_alert,
+                cycle_num,
+                final_report.severity,
+                target_label,
+                final_report.summary,
+            )
+        else:
+            event_bus.emit(
+                event_type="alert_deduped",
+                source="Orchestrator",
+                message=(
+                    f"Cycle #{cycle_num} Telegram alert suppressed "
+                    f"({triage_stats['duplicate']} known duplicates, {triage_stats['suppressed_fp']} false positives)."
+                ),
+                level="info",
+            )
 
         self.last_error = None
         self.last_run_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -281,9 +331,6 @@ class MultiAgentOrchestrator:
             message=f"=== Cycle #{cycle_num} saved to SQLite (Severity: {final_report.severity}) ===",
             level="success",
             meta={"iteration": cycle_num, "severity": final_report.severity},
-        )
-        logger.info(
-            f"[Orchestrator] Cycle #{cycle_num} completed -> {final_report.severity} | Tools: {all_tools}"
         )
 
     async def _interruptible_sleep(self, seconds: int) -> None:

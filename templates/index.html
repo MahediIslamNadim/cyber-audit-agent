@@ -36,6 +36,7 @@
     button, a.btn-link { padding: 10px 18px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.9rem; text-decoration: none; transition: opacity 0.2s; }
     button:hover, a.btn-link:hover { opacity: 0.88; }
     .btn-sm { padding: 6px 12px; font-size: 0.8rem; background: #1e294b; border: 1px solid var(--border); }
+    .btn-tab-active { background: var(--blue); border-color: var(--blue); }
     .btn-setup { padding: 6px 14px; font-size: 0.82rem; background: #1e294b; border: 1px solid var(--blue); color: #93c5fd; }
     .btn-start { background: var(--green); }
     .btn-pause { background: var(--yellow); color: #111; }
@@ -54,18 +55,19 @@
     .value { font-size: 1.3rem; font-weight: 700; }
     .mini { color: var(--muted); font-size: 0.78rem; margin-top: 6px; }
     .agent-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .agent-title { font-weight: 700; font-size: 0.95rem; }
+    .agent-title { font-weight: 700; font-size: 0.92rem; }
     .pill { padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
     .pill-idle { background: rgba(147, 163, 199, 0.2); color: #cbd5e1; }
     .pill-running { background: rgba(59, 130, 246, 0.25); color: #60a5fa; }
-    .pill-done, .pill-executed { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
-    .pill-pending { background: rgba(245, 158, 11, 0.25); color: #fbbf24; }
+    .pill-done, .pill-executed, .pill-resolved { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
+    .pill-pending, .pill-open { background: rgba(245, 158, 11, 0.25); color: #fbbf24; }
+    .pill-false_positive { background: rgba(147, 163, 199, 0.22); color: #94a3b8; }
     .pill-rejected, .pill-error, .pill-failed { background: rgba(239, 68, 68, 0.25); color: #f87171; }
     .error-box { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 16px; display: none; font-size: 0.9rem; }
     .toast-box { background: rgba(34, 197, 94, 0.15); border: 1px solid var(--green); color: #86efac; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; display: none; font-size: 0.88rem; }
     .terminal-wrap { background: var(--terminal); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 24px; }
     .terminal-header { background: #10172d; border-bottom: 1px solid var(--border); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-    .terminal-body { height: 250px; overflow-y: auto; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.83rem; line-height: 1.55; }
+    .terminal-body { height: 240px; overflow-y: auto; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.83rem; line-height: 1.55; }
     .log-line { margin-bottom: 5px; display: flex; gap: 8px; align-items: baseline; }
     .log-ts { color: #64748b; flex-shrink: 0; }
     .log-src { font-weight: 700; flex-shrink: 0; }
@@ -78,8 +80,9 @@
     .lvl-error .log-src { color: #f87171; }
     .lvl-info .log-src { color: #94a3b8; }
     .log-msg { color: #dbeafe; word-break: break-word; }
-    .finding, .pattern-card, .action-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+    .finding, .pattern-card, .action-card, .issue-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
     .action-card-pending { border-color: var(--yellow); background: rgba(245, 158, 11, 0.06); }
+    .issue-fp { opacity: 0.65; border-style: dashed; }
     .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
     .tools-row { margin-bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
     .tool-pill { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; }
@@ -90,6 +93,21 @@
     .sev-INFO { background: rgba(147, 163, 199, 0.2); color: #cbd5e1; }
     code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 4px; font-size: 0.82rem; color: #93c5fd; }
     pre { white-space: pre-wrap; word-wrap: break-word; font-size: 0.9rem; line-height: 1.55; color: #d8e1f8; }
+    .diff-box {
+      background: #070b16;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-top: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.5;
+      overflow-x: auto;
+    }
+    .diff-add { color: #4ade80; background: rgba(34, 197, 94, 0.1); display: block; }
+    .diff-del { color: #f87171; background: rgba(239, 68, 68, 0.1); display: block; }
+    .diff-hdr { color: #38bdf8; font-weight: 700; display: block; }
+    .diff-ctx { color: #cbd5e1; display: block; }
     .section-header { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 12px; flex-wrap: wrap; gap: 10px; }
     .section-title { font-size: 1.12rem; }
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
@@ -113,7 +131,7 @@
   <header>
     <div>
       <h1>Cybersecurity Multi-Agent Audit Platform</h1>
-      <div class="sub">Universal LLM Router (freellmapi / Custom HTTP / Gemini) + Web Setup + HITL + YAML Rules</div>
+      <div class="sub">Deduplication + False Positive Suppression + Auto-Patch Diff + Universal LLM Router + Web Setup</div>
     </div>
     <div class="header-badges">
       <a href="/setup" class="btn-link btn-setup">&#9881; Setup</a>
@@ -171,12 +189,14 @@
 
   <div class="grid-4">
     <div class="card">
-      <div class="label">Orchestrator State</div>
-      <div id="stateText" class="value">stopped</div>
+      <div class="label">Open Issues (Deduped)</div>
+      <div id="openIssuesCount" class="value">0</div>
+      <div class="mini">FP: <span id="fpIssuesCount">0</span> &bull; Resolved: <span id="resolvedIssuesCount">0</span></div>
     </div>
     <div class="card">
       <div class="label">Total Audit Cycles</div>
       <div id="iterCount" class="value">0</div>
+      <div class="mini">State: <span id="stateText">stopped</span></div>
     </div>
     <div class="card">
       <div class="label">Active YAML Rules</div>
@@ -187,6 +207,18 @@
       <div id="patternCount" class="value">0</div>
     </div>
   </div>
+
+  <!-- Deduplicated Findings & Auto-Patch Diff Section -->
+  <div class="section-header">
+    <h2 class="section-title">Deduplicated Findings &amp; Auto-Patch Diffs</h2>
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <button class="btn-sm btn-tab-active" id="tab-all" onclick="setIssueFilter('all')">All</button>
+      <button class="btn-sm" id="tab-open" onclick="setIssueFilter('open')">Open</button>
+      <button class="btn-sm" id="tab-false_positive" onclick="setIssueFilter('false_positive')">False Positive</button>
+      <button class="btn-sm" id="tab-resolved" onclick="setIssueFilter('resolved')">Resolved</button>
+    </div>
+  </div>
+  <div id="issuesList"></div>
 
   <div class="section-header">
     <h2 class="section-title">Custom YAML Security Rules (<span id="rulesHeaderCount">0</span>)</h2>
@@ -245,7 +277,7 @@
   <div id="patternsList"></div>
 
   <div class="section-header">
-    <h2 class="section-title">Unified Security Audit Reports (<span id="findingCount">0</span>)</h2>
+    <h2 class="section-title">Raw Cycle Audit Reports (<span id="findingCount">0</span>)</h2>
   </div>
   <div id="findingsList"></div>
 
@@ -271,6 +303,8 @@
     let ws = null;
     let autoScroll = true;
     let cachedFindings = [];
+    let cachedIssues = [];
+    let currentIssueFilter = "all";
     const MAX_LOG_LINES = 200;
 
     function escapeHtml(text) {
@@ -309,6 +343,113 @@
     async function logout() {
       await fetch("/api/auth/logout", { method: "POST" });
       window.location.href = "/login";
+    }
+
+    function setIssueFilter(filter) {
+      currentIssueFilter = filter;
+      ["all", "open", "false_positive", "resolved"].forEach(k => {
+        const btn = document.getElementById(`tab-${k}`);
+        if (btn) btn.className = k === filter ? "btn-sm btn-tab-active" : "btn-sm";
+      });
+      renderIssues();
+    }
+
+    function renderDiffHtml(diffText) {
+      return (diffText || "").split("\n").map(line => {
+        const safe = escapeHtml(line);
+        if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) {
+          return `<span class="diff-hdr">${safe}</span>`;
+        }
+        if (line.startsWith("+")) return `<span class="diff-add">${safe}</span>`;
+        if (line.startsWith("-")) return `<span class="diff-del">${safe}</span>`;
+        return `<span class="diff-ctx">${safe}</span>`;
+      }).join("");
+    }
+
+    function renderIssues() {
+      const container = document.getElementById("issuesList");
+      const filtered = currentIssueFilter === "all"
+        ? cachedIssues
+        : cachedIssues.filter(i => i.status === currentIssueFilter);
+
+      if (!filtered.length) {
+        container.innerHTML = `<div class="card" style="color: var(--muted);">No deduplicated findings in this view yet.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(issue => {
+        const loc = issue.file_path
+          ? `${escapeHtml(issue.file_path)}${issue.line_number ? `:${issue.line_number}` : ""}`
+          : "general";
+
+        return `
+          <div class="issue-card ${issue.status === "false_positive" ? "issue-fp" : ""}">
+            <div class="finding-header">
+              <div>
+                <strong>#${issue.id} ${escapeHtml(issue.title)}</strong>
+                <span class="tool-pill" style="margin-left: 8px;">${escapeHtml(issue.category)}</span>
+                <code style="margin-left: 6px;">${loc}</code>
+              </div>
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                <span class="sev sev-${escapeHtml(issue.severity)}">${escapeHtml(issue.severity)}</span>
+                <span class="pill pill-${escapeHtml(issue.status)}">${escapeHtml(issue.status.replace("_", " "))}</span>
+                <span style="color: var(--muted); font-size: 0.78rem;">FP: <code>${escapeHtml(issue.fingerprint.slice(0, 10))}</code> &bull; Seen ${issue.occurrences}x</span>
+              </div>
+            </div>
+            <div style="font-size: 0.88rem; color: #d8e1f8; margin-bottom: 6px;">${escapeHtml(issue.description)}</div>
+            <div style="font-size: 0.84rem; color: #86efac; margin-bottom: 10px;"><strong>Remediation:</strong> ${escapeHtml(issue.remediation)}</div>
+
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button class="btn-sm" style="border-color: var(--purple); color: #d8b4fe;" onclick="generatePatch(${issue.id})">
+                ${issue.patch_diff ? "Regenerate Patch Diff" : "Generate Auto-Patch Diff"}
+              </button>
+              ${issue.patch_diff ? `<button class="btn-sm" onclick="copyPatch(${issue.id})">Copy Patch</button>` : ""}
+              ${issue.status !== "false_positive" ? `<button class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'false_positive')">Mark False Positive</button>` : ""}
+              ${issue.status !== "resolved" ? `<button class="btn-sm" style="border-color: var(--green); color: #86efac;" onclick="updateIssueStatus(${issue.id}, 'resolved')">Mark Resolved</button>` : ""}
+              ${issue.status !== "open" ? `<button class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'open')">Reopen</button>` : ""}
+            </div>
+
+            ${issue.patch_diff ? `<div class="diff-box">${renderDiffHtml(issue.patch_diff)}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function updateIssueStatus(issueId, statusVal) {
+      const res = await fetch(`/api/issues/${issueId}/status`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: statusVal })
+      });
+      if (res.status === 401) { window.location.href = "/login"; return; }
+      if (res.ok) {
+        showToast(`Issue #${issueId} marked as '${statusVal.replace("_", " ")}'.`);
+        await fetchFullStatus();
+      }
+    }
+
+    async function generatePatch(issueId) {
+      showToast(`Generating Auto-Patch Diff for Issue #${issueId}...`);
+      const res = await fetch(`/api/issues/${issueId}/generate-patch`, { method: "POST" });
+      if (res.status === 401) { window.location.href = "/login"; return; }
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        showToast(`Auto-Patch Diff generated for Issue #${issueId} via '${data.provider}'.`);
+        await fetchFullStatus();
+      } else {
+        showToast(`Patch generation failed: ${data.detail || data.error}`, true);
+      }
+    }
+
+    async function copyPatch(issueId) {
+      const issue = cachedIssues.find(i => i.id === issueId);
+      if (!issue || !issue.patch_diff) return;
+      try {
+        await navigator.clipboard.writeText(issue.patch_diff);
+        showToast(`Copied Unified Diff patch for Issue #${issueId}!`);
+      } catch (err) {
+        showToast("Clipboard copy failed.", true);
+      }
     }
 
     async function testLLM() {
@@ -496,6 +637,15 @@
 
         applyStateSnapshot(data);
         cachedFindings = data.findings || [];
+        cachedIssues = data.issues || [];
+
+        const ic = data.issue_counts || { open: 0, false_positive: 0, resolved: 0 };
+        document.getElementById("openIssuesCount").textContent = ic.open;
+        document.getElementById("fpIssuesCount").textContent = ic.false_positive;
+        document.getElementById("resolvedIssuesCount").textContent = ic.resolved;
+
+        renderIssues();
+
         document.getElementById("findingCount").textContent = cachedFindings.length;
         document.getElementById("patternCount").textContent = data.patterns_count ?? 0;
         document.getElementById("rulesCount").textContent = data.rules_count ?? 0;
@@ -650,7 +800,11 @@
             return;
           }
           appendLogEvent(payload);
-          if (["cycle_complete", "pattern_learned", "rules_reloaded", "action_proposed", "action_resolved", "config_updated"].includes(payload.type)) {
+          if ([
+            "cycle_complete", "pattern_learned", "rules_reloaded",
+            "action_proposed", "action_resolved", "config_updated",
+            "patch_generated", "issue_updated", "finding_regression"
+          ].includes(payload.type)) {
             fetchFullStatus();
           }
         } catch (err) {

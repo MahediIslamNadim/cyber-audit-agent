@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 from database import (
     init_db,
     get_recent_findings,
+    get_bug_issues,
+    get_bug_issue_counts,
+    update_bug_issue_status,
     get_learned_patterns,
     get_recent_auth_logs,
     get_pending_actions,
@@ -77,6 +80,10 @@ class ProposeActionPayload(BaseModel):
     target: str
     reason: str
     severity: str = "HIGH"
+
+
+class IssueStatusPayload(BaseModel):
+    status: str  # open | false_positive | resolved
 
 
 @asynccontextmanager
@@ -227,7 +234,6 @@ async def api_update_config(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    # Live-reload all subsystems without restarting FastAPI/systemd
     llm_status = llm_router.reload()
     orchestrator.reload_config()
     if "RULES_DIR" in save_result["updated_keys"]:
@@ -264,6 +270,63 @@ async def api_llm_status(user: dict = Depends(require_auth)):
 @app.post("/api/llm/test")
 async def api_llm_test(user: dict = Depends(require_auth)):
     return await asyncio.to_thread(llm_router.test_connection)
+
+
+# --- Deduplicated Issues, False Positive & Auto-Patch Endpoints ---
+
+@app.get("/api/issues")
+async def api_list_issues(
+    status_filter: Optional[str] = None,
+    user: dict = Depends(require_auth),
+):
+    return {
+        "counts": get_bug_issue_counts(),
+        "issues": get_bug_issues(status_filter=status_filter, limit=60),
+    }
+
+
+@app.post("/api/issues/{issue_id}/status")
+async def api_update_issue_status(
+    issue_id: int,
+    payload: IssueStatusPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    if payload.status not in ("open", "false_positive", "resolved"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Status must be one of: open, false_positive, resolved.",
+        )
+    updated = update_bug_issue_status(issue_id, payload.status, user["username"])
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Issue #{issue_id} not found.")
+
+    log_auth_event(user["username"], f"issue:{issue_id}:{payload.status}", get_client_ip(request), "ok")
+    event_bus.emit(
+        event_type="issue_updated",
+        source="Triage",
+        message=f"User '{user['username']}' marked Issue #{issue_id} as `{payload.status}`.",
+        level="system",
+    )
+    return {"ok": True, "issue_id": issue_id, "status": payload.status}
+
+
+@app.post("/api/issues/{issue_id}/generate-patch")
+async def api_generate_patch(
+    issue_id: int,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    res = await asyncio.to_thread(
+        orchestrator.patch_agent.generate_patch_for_issue,
+        llm_router,
+        issue_id,
+        orchestrator._set_activity,
+    )
+    if not res.get("ok"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
+    log_auth_event(user["username"], f"issue:{issue_id}:generate_patch", get_client_ip(request), "ok")
+    return res
 
 
 # --- Protected YAML Rule Engine Endpoints (Phase 4) ---
@@ -410,6 +473,8 @@ async def get_status(user: dict = Depends(require_auth)):
         "last_error": orchestrator.last_error,
         "agents": orchestrator.agent_statuses,
         "llm": llm_router.get_status(),
+        "issues": get_bug_issues(limit=40),
+        "issue_counts": get_bug_issue_counts(),
         "patterns": patterns,
         "patterns_count": len(patterns),
         "rules": rules,

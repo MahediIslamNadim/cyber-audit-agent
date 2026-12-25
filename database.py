@@ -1,6 +1,7 @@
+import hashlib
 import sqlite3
 from datetime import datetime
-from typing import List, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 DB_NAME = "audit_reports.db"
 
@@ -19,6 +20,29 @@ def init_db() -> None:
             agent_breakdown TEXT DEFAULT '',
             report TEXT NOT NULL,
             created_at TEXT NOT NULL
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bug_issues (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fingerprint TEXT UNIQUE NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            severity TEXT NOT NULL,
+            file_path TEXT DEFAULT '',
+            line_number INTEGER DEFAULT 0,
+            description TEXT NOT NULL,
+            remediation TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            occurrences INTEGER DEFAULT 1,
+            first_cycle INTEGER DEFAULT 0,
+            last_cycle INTEGER DEFAULT 0,
+            patch_diff TEXT DEFAULT '',
+            patch_generated_at TEXT DEFAULT '',
+            updated_by TEXT DEFAULT '',
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL
         )
     """)
 
@@ -127,6 +151,236 @@ def get_recent_findings(limit: int = 30) -> List[Dict]:
     conn.close()
     return rows
 
+
+# --- Deduplicated Findings, False Positive & Auto-Patch Helpers ---
+
+def compute_finding_fingerprint(file_path: str, title: str, category: str) -> str:
+    norm_file = (file_path or "general").strip().lower().replace("\\", "/")
+    norm_title = " ".join((title or "").strip().lower().split())
+    norm_cat = (category or "general").strip().lower()
+    raw = f"{norm_file}|{norm_cat}|{norm_title}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def upsert_bug_issue(
+    title: str,
+    category: str,
+    severity: str,
+    description: str,
+    remediation: str,
+    file_path: str = "",
+    line_number: int = 0,
+    cycle_num: int = 0,
+) -> Dict[str, Any]:
+    """
+    Deduplicates findings via deterministic SHA-256 fingerprint hash.
+    Handles:
+      - 'new': brand-new finding
+      - 'duplicate': already open, increments occurrences
+      - 'suppressed_fp': previously marked false_positive (suppressed from alerts)
+      - 'regression': previously resolved, reappeared -> automatically reopened
+    """
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean_title = title.strip()[:160]
+    clean_cat = (category or "General").strip()[:60]
+    clean_file = (file_path or "").strip().replace("\\", "/")[:200]
+    clean_sev = (severity or "MEDIUM").strip().upper()[:16]
+    if clean_sev not in ("HIGH", "MEDIUM", "LOW", "INFO"):
+        clean_sev = "MEDIUM"
+
+    fp = compute_finding_fingerprint(clean_file, clean_title, clean_cat)
+
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, status, occurrences FROM bug_issues WHERE fingerprint = ?",
+        (fp,),
+    )
+    existing = cursor.fetchone()
+
+    if existing:
+        issue_id, current_status, occurrences = existing
+        new_occ = int(occurrences) + 1
+
+        if current_status == "false_positive":
+            cursor.execute(
+                """
+                UPDATE bug_issues
+                SET occurrences = ?, last_cycle = ?, last_seen_at = ?
+                WHERE id = ?
+                """,
+                (new_occ, cycle_num, now, issue_id),
+            )
+            conn.commit()
+            conn.close()
+            return {"id": issue_id, "fingerprint": fp, "status": "false_positive", "outcome": "suppressed_fp"}
+
+        if current_status == "resolved":
+            cursor.execute(
+                """
+                UPDATE bug_issues
+                SET status = 'open',
+                    severity = ?,
+                    line_number = ?,
+                    description = ?,
+                    remediation = ?,
+                    occurrences = ?,
+                    last_cycle = ?,
+                    last_seen_at = ?
+                WHERE id = ?
+                """,
+                (clean_sev, int(line_number or 0), description.strip()[:1200], remediation.strip()[:1200], new_occ, cycle_num, now, issue_id),
+            )
+            conn.commit()
+            conn.close()
+            return {"id": issue_id, "fingerprint": fp, "status": "open", "outcome": "regression"}
+
+        cursor.execute(
+            """
+            UPDATE bug_issues
+            SET severity = ?,
+                line_number = CASE WHEN ? > 0 THEN ? ELSE line_number END,
+                occurrences = ?,
+                last_cycle = ?,
+                last_seen_at = ?
+            WHERE id = ?
+            """,
+            (clean_sev, int(line_number or 0), int(line_number or 0), new_occ, cycle_num, now, issue_id),
+        )
+        conn.commit()
+        conn.close()
+        return {"id": issue_id, "fingerprint": fp, "status": "open", "outcome": "duplicate"}
+
+    cursor.execute(
+        """
+        INSERT INTO bug_issues (
+            fingerprint, title, category, severity, file_path, line_number,
+            description, remediation, status, occurrences,
+            first_cycle, last_cycle, first_seen_at, last_seen_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?, ?)
+        """,
+        (
+            fp,
+            clean_title,
+            clean_cat,
+            clean_sev,
+            clean_file,
+            int(line_number or 0),
+            description.strip()[:1200],
+            remediation.strip()[:1200],
+            cycle_num,
+            cycle_num,
+            now,
+            now,
+        ),
+    )
+    issue_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return {"id": int(issue_id), "fingerprint": fp, "status": "open", "outcome": "new"}
+
+
+def get_bug_issues(status_filter: Optional[str] = None, limit: int = 50) -> List[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    if status_filter and status_filter in ("open", "false_positive", "resolved"):
+        cursor.execute(
+            """
+            SELECT * FROM bug_issues
+            WHERE status = ?
+            ORDER BY last_seen_at DESC, id DESC
+            LIMIT ?
+            """,
+            (status_filter, limit),
+        )
+    else:
+        cursor.execute(
+            """
+            SELECT * FROM bug_issues
+            ORDER BY
+                CASE status WHEN 'open' THEN 0 WHEN 'resolved' THEN 1 ELSE 2 END,
+                CASE severity WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 WHEN 'LOW' THEN 2 ELSE 3 END,
+                last_seen_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+    rows = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+def get_bug_issue_counts() -> Dict[str, int]:
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute("SELECT status, COUNT(*) FROM bug_issues GROUP BY status")
+    counts = {"open": 0, "false_positive": 0, "resolved": 0}
+    for st, cnt in cursor.fetchall():
+        if st in counts:
+            counts[st] = int(cnt)
+    conn.close()
+    return counts
+
+
+def get_bug_issue_by_id(issue_id: int) -> Optional[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM bug_issues WHERE id = ?", (issue_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def update_bug_issue_status(issue_id: int, status: str, updated_by: str) -> bool:
+    if status not in ("open", "false_positive", "resolved"):
+        return False
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE bug_issues SET status = ?, updated_by = ? WHERE id = ?",
+        (status, updated_by[:80], issue_id),
+    )
+    changed = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return changed
+
+
+def save_bug_issue_patch(issue_id: int, patch_diff: str) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+    cursor.execute(
+        "UPDATE bug_issues SET patch_diff = ?, patch_generated_at = ? WHERE id = ?",
+        (patch_diff[:8000], now, issue_id),
+    )
+    conn.commit()
+    conn.close()
+
+
+def get_false_positive_summaries(limit: int = 20) -> List[Dict]:
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT title, category, file_path, line_number
+        FROM bug_issues
+        WHERE status = 'false_positive'
+        ORDER BY last_seen_at DESC
+        LIMIT ?
+        """,
+        (limit,),
+    )
+    rows = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return rows
+
+
+# --- Learned Patterns Helpers ---
 
 def upsert_pattern(
     pattern_name: str,
@@ -331,7 +585,6 @@ def create_pending_action(
     cycle_num: int = 0,
     agent_name: str = "ServerMonitorAgent",
 ) -> tuple[int, bool]:
-    """Creates a pending high-risk action or returns existing pending ID. Returns (id, is_new)."""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()

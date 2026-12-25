@@ -1,6 +1,6 @@
 # Cybersecurity Multi-Agent Audit Platform
 
-A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with a **Web Setup Interface (`/setup`)**, **Universal LLM Router (`freellmapi` / Custom HTTP / Gemini)**, **Telegram Alerting & Human-in-the-Loop Approvals**, **YAML Custom Rule Engine**, **JWT/Session Security**, **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation** — designed for 24/7 Ubuntu VPS deployment (no Docker).
+A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform with **Finding Deduplication (SHA-256 Fingerprinting)**, **False Positive Suppression & Regression Detection**, **Auto-Patch Unified Diff Generation**, **Web Setup Interface (`/setup`)**, **Universal LLM Router (`freellmapi` / Custom HTTP / Gemini)**, **Telegram Alerting & HITL Approvals**, **YAML Rule Engine**, **JWT Auth**, **Real-Time WebSocket Streaming**, **Adaptive Bug Pattern Learning**, and **Autonomous Tool Auto-Installation** — designed for 24/7 Ubuntu VPS deployment (no Docker).
 
 ---
 
@@ -17,56 +17,45 @@ flowchart TD
     FastAPI <-->|"Authenticated WebSocket /ws/live"| EventBus["LiveEventBus (event_bus.py)"]
     FastAPI -->|"Hot-Reload & Create Rules"| RuleEngine["YAML Rule Engine (rule_engine.py + rules/*.yaml)"]
     FastAPI -->|"Approve / Reject Actions"| Executor["HITL Action Executor (action_executor.py)"]
-    FastAPI -->|"Protected REST APIs"| DB[("SQLite DB: findings, learned_patterns, pending_actions, users, auth_audit_logs")]
+    FastAPI -->|"False Positive / Resolved / Generate Patch"| DB[("SQLite DB: bug_issues, findings, learned_patterns, pending_actions, users")]
 
-    ConfigMgr -.->|"Hot-Reload Settings"| Router["Universal LLM Router (llm_router.py)"]
-    ConfigMgr -.->|"Hot-Reload Loop & Toggles"| Orch
+    ConfigMgr -.->|"Hot-Reload"| Router["Universal LLM Router (llm_router.py)"]
+    ConfigMgr -.->|"Hot-Reload"| Orch
 
-    Orch -->|"Live Telemetry & State"| EventBus
     Orch -->|"Concurrent Dispatch"| CodeAgent["CodeAuditAgent"]
     Orch -->|"Concurrent Dispatch"| ServerAgent["ServerMonitorAgent"]
 
     CodeAgent --> Router
     ServerAgent --> Router
     ReportAgent["ReportAgent"] --> Router
+    Triage["FindingTriageAgent + AutoPatchAgent"] --> Router
     Learner["PatternLearnerAgent"] --> Router
 
     Router -->|"Primary (24/7 Free)"| FreeLLM["Self-Hosted freellmapi (/v1/chat/completions)"]
     Router -->|"Fallback 1"| CustomHTTP["Custom HTTP POST Endpoint"]
     Router -->|"Fallback 2"| GeminiAPI["Google Gemini API"]
 
+    DB -.->|"Suppresses False Positives & Feeds Learned Patterns"| CodeAgent
     RuleEngine -.->|"Custom Code & Log Rules"| CodeAgent
     RuleEngine -.->|"Custom Log Rules"| ServerAgent
-    DB -.->|"Feeds Learned Patterns & Regex Signatures"| CodeAgent
 
-    CodeAgent -->|"Native or ReAct JSON Tools"| CodeTools["Code Tools + scan_with_yaml_rules + run_security_tool"]
-    ServerAgent -->|"Native or ReAct JSON Tools"| ServerTools["Server Tools + propose_remediation_action + run_security_tool"]
-
-    ServerTools -->|"Queue High-Risk Action"| Executor
-    Executor -->|"Approval Request"| Telegram["Telegram Bot Notifier (notifications.py)"]
-
-    CodeTools -->|"If Missing: Auto-Install (pip/apt/go)"| Installer["ToolInstaller (tool_installer.py)"]
-    ServerTools -->|"If Missing: Auto-Install (pip/apt/go)"| Installer
-
-    CodeTools --> ReportAgent
-    ServerTools --> ReportAgent
-    ReportAgent -->|"Save Report"| DB
-    ReportAgent -->|"HIGH / MEDIUM Alert"| Telegram
+    CodeAgent --> ReportAgent
+    ServerAgent --> ReportAgent
+    ReportAgent --> Triage
+    Triage -->|"SHA-256 Fingerprint Deduplication & Unified Diff"| DB
+    Triage -->|"Only New / Regression Alerts"| Telegram["Telegram Bot Notifier"]
     ReportAgent --> Learner
     Learner -->|"Upsert Bug Patterns + Regex"| DB
 ```
 
 ---
 
-## Web Setup Interface (`/setup`)
+## Finding Deduplication, False Positives & Auto-Patch Diffs (`agents/triage_patch_agent.py`)
 
-No manual SSH editing of `.env` required after initial install:
-- Open **`/setup`** (or click **⚙ Setup** in the dashboard header) to configure everything from your browser:
-  1. **Universal LLM Router:** Set `freellmapi` Base URL/Model/API Key, Custom HTTP POST endpoint, or Gemini API Key, configure fallback order, and test live with **Test LLM Connection**.
-  2. **Audit Target & Loop Controls:** Set `TARGET_AUDIT_DIR`, `RULES_DIR`, loop delay, retry backoff, max tool steps, and toggle `CodeAuditAgent`, `ServerMonitorAgent`, `AUTO_INSTALL_TOOLS`, and `AUTO_START`.
-  3. **Telegram & Firewall Guardrails:** Configure Bot Token, Chat ID, minimum severity, and `WHITELISTED_IPS`, and click **Send Test Telegram**.
-  4. **Admin Account Security:** Change your admin password securely (`PBKDF2-SHA256`).
-- Clicking **Save & Apply Live** writes securely to `.env` (`chmod 600`) and hot-reloads `LLMRouter` and `MultiAgentOrchestrator` immediately without restarting the VPS service. Secrets are masked in the UI and never leaked back to the browser.
+- **Deterministic SHA-256 Fingerprinting:** Every extracted finding is hashed by `file_path + category + normalized_title` in `bug_issues`. Repeated cycles increment `occurrences` instead of creating duplicate cards or spamming Telegram.
+- **False Positive Suppression:** Clicking **Mark False Positive** permanently suppresses that fingerprint from Telegram alerts and feeds it back to `CodeAuditAgent` so it stops re-reporting noise.
+- **Regression Detection:** If a previously **Resolved** issue reappears in a later cycle, it is automatically reopened and flagged as a `REGRESSION` in the live WebSocket stream and Telegram.
+- **Auto-Patch Unified Diffs:** Automatically generates minimal Unified Git Diff patches (`--- a/...`, `+++ b/...`) for new `HIGH` severity findings, and provides a one-click **Generate Auto-Patch Diff** + **Copy Patch** button on every issue card.
 
 ---
 
@@ -83,4 +72,4 @@ pip install -r requirements.txt
 uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-Log in at `http://your-domain/login` (check terminal logs on first run if `ADMIN_PASSWORD` was not pre-set in `.env`), then click **⚙ Setup** to finish configuring everything right in the browser.
+Log in at `/login`, click **⚙ Setup** to configure your `freellmapi` VPS / Custom HTTP / Gemini API and Telegram settings live from the browser, then click **Start / Resume**.

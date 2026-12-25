@@ -1,11 +1,11 @@
 import os
 from typing import Callable, Optional
-from database import get_learned_patterns
+from database import get_learned_patterns, get_false_positive_summaries
 from llm_router import LLMRouter
 from agents.base import BaseAgent, AgentResult
 from tools import CODE_AUDIT_TOOLS
 
-CODE_AUDIT_SYSTEM_PROMPT = """You are CodeAuditAgent, a specialized defensive source-code security auditor with a YAML Custom Rule Engine, long-term pattern memory, and autonomous tool auto-installation.
+CODE_AUDIT_SYSTEM_PROMPT = """You are CodeAuditAgent, a specialized defensive source-code security auditor with a YAML Custom Rule Engine, long-term pattern memory, false-positive awareness, and autonomous tool auto-installation.
 Your job is to inspect files inside TARGET_AUDIT_DIR using your tools:
 1. List available files with `list_audit_files`.
 2. Pick target files (rotating across cycles) and inspect them with:
@@ -14,7 +14,8 @@ Your job is to inspect files inside TARGET_AUDIT_DIR using your tools:
    - `scan_with_learned_patterns` (runs regex signatures learned from prior cycles)
    - `read_code_file` (for deeper semantic/logic inspection)
 3. Whenever you need an external static analyzer or CLI utility (such as `bandit`, `semgrep`, `pip-audit`, `rg`, or `detect-secrets`), call `run_security_tool` directly — it auto-installs missing tools without asking for user permission.
-4. Return a concise Markdown report starting with `SEVERITY: HIGH|MEDIUM|LOW|INFO`, followed by **Files Checked**, **Findings**, and **Fix Recommendations**.
+4. Ignore any issues explicitly listed under Confirmed False Positives.
+5. Return a concise Markdown report starting with `SEVERITY: HIGH|MEDIUM|LOW|INFO`, followed by **Files Checked**, **Findings** (include exact file path & line number), and **Fix Recommendations**.
 """
 
 
@@ -39,6 +40,15 @@ class CodeAuditAgent(BaseAgent):
             )
         return "\n".join(lines)
 
+    def _build_false_positive_context(self) -> str:
+        fps = get_false_positive_summaries(limit=15)
+        if not fps:
+            return "None."
+        return "\n".join(
+            f"- IGNORE: {fp['title']} in `{fp['file_path'] or 'any'}` ({fp['category']})"
+            for fp in fps
+        )
+
     def execute_cycle(
         self,
         router: LLMRouter,
@@ -47,12 +57,14 @@ class CodeAuditAgent(BaseAgent):
     ) -> AgentResult:
         target_dir = os.getenv("TARGET_AUDIT_DIR", "./sample_code")
         memory_context = self._build_pattern_memory_context()
+        fp_context = self._build_false_positive_context()
         prompt = (
             f"Run Code Audit Cycle #{cycle_num} on `{target_dir}`.\n"
             f"First list files, then inspect 1-2 files (use cycle #{cycle_num} to rotate files if multiple exist). "
             f"Run `scan_with_yaml_rules`, `scan_file_for_secrets`, and `scan_with_learned_patterns` on each inspected file. "
             f"You may also run `bandit` or `rg` via `run_security_tool` (auto-installs if missing).\n\n"
             f"Previously Learned Bug Patterns to watch out for:\n{memory_context}\n\n"
-            f"Report any defensive vulnerabilities clearly."
+            f"Confirmed False Positives (do NOT re-report):\n{fp_context}\n\n"
+            f"Report any genuine defensive vulnerabilities clearly with file paths and line numbers."
         )
         return self.run_sync(router=router, prompt=prompt, on_activity=on_activity)
