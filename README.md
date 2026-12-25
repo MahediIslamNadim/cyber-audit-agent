@@ -1,19 +1,14 @@
-# Cybersecurity AI Audit Agent (15-Min Full Automation)
+# Cybersecurity AI Audit Agent (Continuous Loop + 15-Min GitHub Auto-Push)
 
-A full tool-calling Defensive Cybersecurity AI Agent built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 directly on an Ubuntu VPS (no Docker) and auto-run every **15 minutes** until manually stopped.
+A full tool-calling Defensive Cybersecurity AI Agent built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 on an Ubuntu VPS (no Docker).
 
-## Key Features
-- **Full Tool-Calling AI Agent (`tools.py`):** Autonomously decides which defensive tools to run:
-  - `list_audit_files` — Discovers source/config files inside `TARGET_AUDIT_DIR`
-  - `read_code_file` — Safely inspects code (with path traversal protection)
-  - `scan_file_for_secrets` — Detects hardcoded API keys, tokens, private keys, and passwords
-  - `check_server_logs` — Reviews Ubuntu `auth.log`, `nginx/error.log`, and `nginx/access.log`
-  - `check_open_ports` — Inspects listening ports via `ss -tuln`
-  - `check_top_processes` — Inspects top CPU-consuming processes
-- **15-Minute Auto-Run Scheduler:** Starts automatically on boot (`AUTO_START=true`) and runs every 15 minutes (`INTERVAL_MINUTES=15`) indefinitely. Never auto-stops on API/network errors.
-- **Instant Web Controls:** **Start / Resume**, **Pause**, **Stop**, and **Run Now** with a live countdown timer and tool-usage badges.
+## How It Works
+1. **Continuous AI Audit Loop (`agent_engine.py`):** Continuously hunts for code vulnerabilities, hardcoded secrets, open ports, and suspicious logs in an endless loop until you click **Pause** or **Stop**. Never auto-stops on API/network errors.
+2. **15-Minute Automatic GitHub Push (`github_sync.py`):** Every **15 minutes** (`GITHUB_PUSH_INTERVAL_MINUTES=15`), automatically exports all findings to `reports/audit_summary.md` and `reports/findings.json`, commits them, and runs `git push origin main`.
+   - Stages **only** `reports/` so `.env` and `*.db` are never pushed.
+   - Includes a **Push to GitHub Now** button and live countdown timer in the Web Dashboard.
 
-## VPS Deployment (Ubuntu, No Docker)
+## VPS Setup (Ubuntu, No Docker)
 
 ```bash
 git clone https://github.com/MahediIslamNadim/cyber-audit-agent.git
@@ -25,12 +20,29 @@ pip install -r requirements.txt
 
 cp .env.example .env
 nano .env   # Add GEMINI_API_KEY and TARGET_AUDIT_DIR
-
-# Optional: allow reading /var/log/auth.log without root
-sudo usermod -aG adm cyberagent
-
-# Test run
-uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
-For 24/7 background execution, copy `cyberagent.service.example` to `/etc/systemd/system/cyberagent.service`, enable it with `systemctl`, and expose it behind Nginx + Basic Auth + Certbot SSL.
+### Configure Non-Interactive Git Push on VPS (Required for 15-Min Auto-Push)
+
+Set your Git identity inside the repo:
+```bash
+git config user.name "Cyber Audit Agent"
+git config user.email "agent@yourdomain.com"
+```
+
+Then authenticate GitHub on your VPS using **either** an SSH deploy key (recommended) or a Personal Access Token:
+```bash
+# Option A: SSH Key (Recommended)
+ssh-keygen -t ed25519 -C "vps-cyber-agent" -f ~/.ssh/id_ed25519 -N ""
+cat ~/.ssh/id_ed25519.pub
+# Add this public key to GitHub -> Repo Settings -> Deploy Keys (Enable Write Access)
+git remote set-url origin git@github.com:MahediIslamNadim/cyber-audit-agent.git
+
+# Test push once
+git push origin main
+```
+
+### Run the Server
+```bash
+uvicorn main:app --host 127.0.0.1 --port 8000
+```

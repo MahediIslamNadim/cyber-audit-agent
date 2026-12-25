@@ -15,8 +15,8 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 
-SYSTEM_INSTRUCTION = """You are an autonomous Defensive Cybersecurity AI Agent running on an Ubuntu VPS.
-Every 15 minutes, you automatically inspect the local authorized codebase and server security posture.
+SYSTEM_INSTRUCTION = """You are an autonomous Defensive Cybersecurity AI Agent running continuously on an Ubuntu VPS.
+Your job is to continuously inspect the local authorized codebase and server security posture in a loop until manually stopped.
 
 Your workflow per cycle:
 1. Use your available tools to inspect files in TARGET_AUDIT_DIR, scan for hardcoded secrets, check open ports, top processes, and server logs.
@@ -34,18 +34,16 @@ class CyberAuditAgent:
         self.stop_event = asyncio.Event()
         self.pause_event = asyncio.Event()
         self.pause_event.set()
-        self.run_now_event = asyncio.Event()
 
         self.task: asyncio.Task | None = None
         self.iteration: int = 0
-        self.state: str = "stopped"  # stopped | running | sleeping | paused | stopping
+        self.state: str = "stopped"  # stopped | running | paused | stopping
         self.current_activity: str = "Idle"
         self.last_error: str | None = None
         self.last_run_at: str | None = None
-        self.next_run_in_seconds: int = 0
 
-        self.interval_minutes: float = float(os.getenv("INTERVAL_MINUTES", "15"))
-        self.retry_seconds: int = int(os.getenv("ERROR_RETRY_SECONDS", "30"))
+        self.loop_delay_seconds: int = int(os.getenv("LOOP_DELAY_SECONDS", "10"))
+        self.retry_seconds: int = int(os.getenv("ERROR_RETRY_SECONDS", "20"))
         self.max_tool_steps: int = int(os.getenv("MAX_TOOL_STEPS", "6"))
         self.model_name: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
@@ -70,7 +68,7 @@ class CyberAuditAgent:
                 parts=[
                     types.Part.from_text(
                         text=(
-                            f"Run automated defensive security audit cycle #{step_num}. "
+                            f"Run continuous defensive security audit cycle #{step_num}. "
                             f"Inspect available code files (rotate focus if multiple exist), "
                             f"check for secrets, check open ports, and review recent server logs if readable. "
                             f"Then summarize your findings."
@@ -94,11 +92,9 @@ class CyberAuditAgent:
                 final_text = (response.text or "Audit completed with no output.").strip()
                 break
 
-            # Append model's tool-call turn
             if response.candidates and response.candidates[0].content:
                 contents.append(response.candidates[0].content)
 
-            # Execute each requested tool safely
             tool_response_parts = []
             for call in function_calls:
                 fn_name = call.name
@@ -125,7 +121,6 @@ class CyberAuditAgent:
 
             contents.append(types.Content(role="user", parts=tool_response_parts))
         else:
-            # Force a final summary if max tool steps reached
             summary_resp = self.client.models.generate_content(
                 model=self.model_name,
                 contents=contents
@@ -148,35 +143,22 @@ class CyberAuditAgent:
 
         return severity, final_text, sorted(set(tools_called))
 
-    async def _interruptible_wait(self, total_seconds: int) -> None:
-        """Waits for total_seconds while responding immediately to Pause, Stop, or Run Now."""
-        self.next_run_in_seconds = total_seconds
-        self.run_now_event.clear()
-
-        while self.next_run_in_seconds > 0:
+    async def _interruptible_sleep(self, seconds: int) -> None:
+        for remaining in range(seconds, 0, -1):
             if self.stop_event.is_set():
                 return
-            if self.run_now_event.is_set():
-                self.run_now_event.clear()
-                self.next_run_in_seconds = 0
-                return
-
-            # If paused, freeze countdown until resumed or stopped
             if not self.pause_event.is_set():
                 self.state = "paused"
                 self.current_activity = "Paused by user"
                 await self.pause_event.wait()
                 if self.stop_event.is_set():
                     return
-                self.state = "sleeping"
-
-            self.current_activity = f"Waiting for next 15-min cycle ({self.next_run_in_seconds}s)"
+                self.state = "running"
+            self.current_activity = f"Next audit cycle in {remaining}s..."
             await asyncio.sleep(1)
-            self.next_run_in_seconds -= 1
 
     async def _loop(self) -> None:
-        interval_seconds = max(10, int(self.interval_minutes * 60))
-        logging.info(f"Full Automation AI Agent Loop started (Interval: {self.interval_minutes} min).")
+        logging.info("Continuous AI Audit Loop started (never auto-stops until stopped).")
 
         while not self.stop_event.is_set():
             await self.pause_event.wait()
@@ -185,14 +167,13 @@ class CyberAuditAgent:
 
             self.iteration += 1
             self.state = "running"
-            self.next_run_in_seconds = 0
             self.current_activity = f"Cycle #{self.iteration}: AI Agent analyzing targets..."
 
             try:
                 severity, report_text, tools_used = await asyncio.to_thread(
                     self._run_agent_cycle_sync, self.iteration
                 )
-                target_label = f"Auto-Audit Cycle #{self.iteration} ({os.getenv('TARGET_AUDIT_DIR', './sample_code')})"
+                target_label = f"Continuous Audit #{self.iteration} ({os.getenv('TARGET_AUDIT_DIR', './sample_code')})"
                 save_finding(
                     iteration=self.iteration,
                     target=target_label,
@@ -207,19 +188,16 @@ class CyberAuditAgent:
                 if self.stop_event.is_set():
                     break
 
-                self.state = "sleeping"
-                await self._interruptible_wait(interval_seconds)
+                await self._interruptible_sleep(self.loop_delay_seconds)
 
             except Exception as exc:
                 self.last_error = str(exc)
                 logging.error(f"[Cycle #{self.iteration}] Error: {exc}. Retrying in {self.retry_seconds}s...")
-                self.state = "sleeping"
-                await self._interruptible_wait(self.retry_seconds)
+                await self._interruptible_sleep(self.retry_seconds)
 
         self.state = "stopped"
-        self.next_run_in_seconds = 0
         self.current_activity = "Stopped"
-        logging.info("Full Automation AI Agent Loop stopped.")
+        logging.info("Continuous AI Audit Loop stopped.")
 
     def start(self) -> str:
         if self.state == "paused":
@@ -232,13 +210,12 @@ class CyberAuditAgent:
 
         self.stop_event.clear()
         self.pause_event.set()
-        self.run_now_event.clear()
         self.state = "running"
         self.task = asyncio.create_task(self._loop())
         return "started"
 
     def pause(self) -> str:
-        if self.state not in ("running", "sleeping"):
+        if self.state != "running":
             return "not_running"
         self.pause_event.clear()
         self.state = "paused"
@@ -252,15 +229,6 @@ class CyberAuditAgent:
             return "already_stopped"
         self.stop_event.set()
         self.pause_event.set()
-        self.run_now_event.set()
         self.state = "stopping"
         self.current_activity = "Stopping..."
         return "stopping"
-
-    def trigger_run_now(self) -> str:
-        if not self.task or self.task.done():
-            return self.start()
-        if self.state == "paused":
-            self.pause_event.set()
-        self.run_now_event.set()
-        return "triggered_immediate_run"
