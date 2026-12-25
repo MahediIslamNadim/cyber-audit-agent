@@ -4,22 +4,22 @@ from fastapi import FastAPI, Request
 from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
 from database import init_db, get_recent_findings
-from agent_engine import CyberAuditAgent
+from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
-agent = CyberAuditAgent()
+orchestrator = MultiAgentOrchestrator()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     if os.getenv("AUTO_START", "true").lower() == "true":
-        agent.start()
+        orchestrator.start()
     yield
-    agent.stop()
+    orchestrator.stop()
 
 
-app = FastAPI(title="Cybersecurity AI Audit Agent", lifespan=lifespan)
+app = FastAPI(title="Cybersecurity Multi-Agent Audit Platform", lifespan=lifespan)
 templates = Jinja2Templates(directory="templates")
 
 
@@ -30,29 +30,30 @@ async def dashboard(request: Request):
 
 @app.post("/api/start")
 async def start_agent():
-    action = agent.start()
-    return {"action": action, "state": agent.state, "iterations": agent.iteration}
+    action = orchestrator.start()
+    return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
 @app.post("/api/pause")
 async def pause_agent():
-    action = agent.pause()
-    return {"action": action, "state": agent.state, "iterations": agent.iteration}
+    action = orchestrator.pause()
+    return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
 @app.post("/api/stop")
 async def stop_agent():
-    action = agent.stop()
-    return {"action": action, "state": agent.state, "iterations": agent.iteration}
+    action = orchestrator.stop()
+    return {"action": action, "state": orchestrator.state, "iterations": orchestrator.iteration}
 
 
 @app.get("/api/status")
 async def get_status():
     return {
-        "state": agent.state,
-        "activity": agent.current_activity,
-        "iterations": agent.iteration,
-        "last_run_at": agent.last_run_at,
-        "last_error": agent.last_error,
+        "state": orchestrator.state,
+        "activity": orchestrator.current_activity,
+        "iterations": orchestrator.iteration,
+        "last_run_at": orchestrator.last_run_at,
+        "last_error": orchestrator.last_error,
+        "agents": orchestrator.agent_statuses,
         "findings": get_recent_findings(limit=30),
     }

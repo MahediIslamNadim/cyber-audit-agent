@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cybersecurity AI Audit Agent</title>
+  <title>Cybersecurity Multi-Agent Audit Platform</title>
   <style>
     :root {
       --bg: #0b1020;
@@ -18,7 +18,7 @@
       --purple: #a855f7;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 24px; max-width: 1150px; margin: 0 auto; }
+    body { background: var(--bg); color: var(--text); padding: 24px; max-width: 1180px; margin: 0 auto; }
     header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
     h1 { font-size: 1.5rem; }
     .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
@@ -33,12 +33,19 @@
     .btn-pause { background: var(--yellow); color: #111; }
     .btn-stop { background: var(--red); }
     .activity-bar { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.9rem; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 24px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 20px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
     .label { color: var(--muted); font-size: 0.82rem; margin-bottom: 6px; }
     .value { font-size: 1.3rem; font-weight: 700; }
     .mini { color: var(--muted); font-size: 0.78rem; margin-top: 6px; }
-    .error-box { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 14px; display: none; font-size: 0.9rem; }
+    .agent-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    .agent-title { font-weight: 700; font-size: 0.98rem; }
+    .pill { padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
+    .pill-idle { background: rgba(147, 163, 199, 0.2); color: #cbd5e1; }
+    .pill-running { background: rgba(59, 130, 246, 0.25); color: #60a5fa; }
+    .pill-done { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
+    .pill-error { background: rgba(239, 68, 68, 0.25); color: #f87171; }
+    .error-box { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 16px; display: none; font-size: 0.9rem; }
     .finding { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
     .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
     .tools-row { margin-bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
@@ -54,8 +61,8 @@
 <body>
   <header>
     <div>
-      <h1>Cybersecurity AI Audit Agent</h1>
-      <div class="sub">Continuous Defensive Audit Loop &bull; Local SQLite Storage</div>
+      <h1>Cybersecurity Multi-Agent Audit Platform</h1>
+      <div class="sub">Phase 1: Modular Multi-Agent Core &bull; Orchestrator + CodeAudit + ServerMonitor + ReportAgent</div>
     </div>
     <span id="stateBadge" class="badge state-stopped">STOPPED</span>
   </header>
@@ -67,15 +74,18 @@
   </div>
 
   <div class="activity-bar">
-    <div><strong>Agent Activity:</strong> <span id="activityText">Idle</span></div>
+    <div><strong>Orchestrator Activity:</strong> <span id="activityText">Idle</span></div>
     <div><strong>Last Completed:</strong> <span id="lastRunText">Never</span></div>
   </div>
 
   <div id="errorBox" class="error-box"></div>
 
-  <div class="stats">
+  <h2 style="margin-bottom: 10px; font-size: 1.05rem; color: var(--muted);">Multi-Agent Pipeline</h2>
+  <div id="agentsGrid" class="grid-3"></div>
+
+  <div class="grid-3">
     <div class="card">
-      <div class="label">Agent State</div>
+      <div class="label">Orchestrator State</div>
       <div id="stateText" class="value">stopped</div>
     </div>
     <div class="card">
@@ -83,12 +93,12 @@
       <div id="iterCount" class="value">0</div>
     </div>
     <div class="card">
-      <div class="label">Saved Findings</div>
+      <div class="label">Saved Reports</div>
       <div id="findingCount" class="value">0</div>
     </div>
   </div>
 
-  <h2 style="margin-bottom: 12px; font-size: 1.15rem;">Recent Audit Reports</h2>
+  <h2 style="margin-bottom: 12px; font-size: 1.15rem;">Unified Security Audit Reports</h2>
   <div id="findingsList"></div>
 
   <script>
@@ -121,14 +131,27 @@
         const errBox = document.getElementById("errorBox");
         if (data.last_error) {
           errBox.style.display = "block";
-          errBox.textContent = `Agent Error (auto-retrying): ${data.last_error}`;
+          errBox.textContent = `Orchestrator Error (auto-retrying): ${data.last_error}`;
         } else {
           errBox.style.display = "none";
         }
 
+        const agentsGrid = document.getElementById("agentsGrid");
+        const agents = data.agents || {};
+        agentsGrid.innerHTML = Object.entries(agents).map(([name, info]) => `
+          <div class="card">
+            <div class="agent-head">
+              <span class="agent-title">${escapeHtml(name)}</span>
+              <span class="pill pill-${escapeHtml(info.status)}">${escapeHtml(info.status)}</span>
+            </div>
+            <div class="mini">Last Severity: <strong>${escapeHtml(info.last_severity)}</strong></div>
+            <div class="mini">Last Run: ${escapeHtml(info.last_run || "Never")} &bull; ${info.enabled ? "Enabled" : "Disabled"}</div>
+          </div>
+        `).join("");
+
         const list = document.getElementById("findingsList");
         if (!data.findings.length) {
-          list.innerHTML = `<div class="card" style="color: var(--muted);">No reports yet. Click <strong>Start / Resume</strong> to begin continuous auditing.</div>`;
+          list.innerHTML = `<div class="card" style="color: var(--muted);">No reports yet. Click <strong>Start / Resume</strong> to launch the Multi-Agent pipeline.</div>`;
           return;
         }
 

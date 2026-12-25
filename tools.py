@@ -99,7 +99,12 @@ def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]
         with path_obj.open("r", encoding="utf-8", errors="ignore") as f:
             all_lines = f.readlines()
         tail = "".join(all_lines[-safe_lines:])
-        return {"log_type": log_type, "path": log_path, "lines_returned": min(len(all_lines), safe_lines), "content": tail}
+        return {
+            "log_type": log_type,
+            "path": log_path,
+            "lines_returned": min(len(all_lines), safe_lines),
+            "content": tail,
+        }
     except PermissionError:
         return {"log_type": log_type, "error": f"Permission denied reading {log_path}. Add user to 'adm' group."}
 
@@ -135,14 +140,18 @@ def check_top_processes() -> Dict[str, Any]:
         return {"error": f"Could not inspect processes: {exc}"}
 
 
-# Registry of tools exposed to Gemini Function Calling
-AGENT_TOOLS = [
+# Scoped tool registries per specialized agent
+CODE_AUDIT_TOOLS = [
     list_audit_files,
     read_code_file,
     scan_file_for_secrets,
+]
+
+SERVER_MONITOR_TOOLS = [
     check_server_logs,
     check_open_ports,
     check_top_processes,
 ]
 
+AGENT_TOOLS = CODE_AUDIT_TOOLS + SERVER_MONITOR_TOOLS
 TOOL_MAP = {fn.__name__: fn for fn in AGENT_TOOLS}

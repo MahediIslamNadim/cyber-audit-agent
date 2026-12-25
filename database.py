@@ -15,16 +15,19 @@ def init_db() -> None:
             target TEXT NOT NULL,
             severity TEXT NOT NULL,
             tools_used TEXT DEFAULT '',
+            agent_breakdown TEXT DEFAULT '',
             report TEXT NOT NULL,
             created_at TEXT NOT NULL
         )
     """)
 
-    # Migration safety for existing databases created before tools_used column existed
+    # Safe schema migrations for existing SQLite databases
     cursor.execute("PRAGMA table_info(findings)")
     existing_cols = {row[1] for row in cursor.fetchall()}
     if "tools_used" not in existing_cols:
         cursor.execute("ALTER TABLE findings ADD COLUMN tools_used TEXT DEFAULT ''")
+    if "agent_breakdown" not in existing_cols:
+        cursor.execute("ALTER TABLE findings ADD COLUMN agent_breakdown TEXT DEFAULT ''")
 
     conn.commit()
     conn.close()
@@ -36,19 +39,21 @@ def save_finding(
     severity: str,
     report: str,
     tools_used: str = "",
+    agent_breakdown: str = "",
 ) -> None:
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
     cursor.execute(
         """
-        INSERT INTO findings (iteration, target, severity, tools_used, report, created_at)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO findings (iteration, target, severity, tools_used, agent_breakdown, report, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             iteration,
             target,
             severity,
             tools_used,
+            agent_breakdown,
             report,
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         ),

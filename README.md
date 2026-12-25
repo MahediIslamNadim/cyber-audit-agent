@@ -1,11 +1,27 @@
-# Cybersecurity AI Audit Agent
+# Cybersecurity Multi-Agent Audit Platform
 
-A continuous-loop Defensive Cybersecurity AI Agent built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 on an Ubuntu VPS (no Docker) with **Start / Pause / Stop** web controls.
+A modular, continuous-loop Defensive Cybersecurity Multi-Agent platform built with **FastAPI**, **SQLite**, and **Gemini Function Calling**, designed to run 24/7 directly on an Ubuntu VPS (no Docker) with **Start / Pause / Stop** web controls.
 
-## Features
-- **Continuous Resilient Loop (`agent_engine.py`):** Runs continuously until manually paused or stopped; automatically retries on transient API/network errors.
-- **Defensive Tool-Calling (`tools.py`):** Inspects authorized local source files, scans for hardcoded secrets, checks server logs, listening ports, and top processes.
-- **Local Storage Only (`database.py`):** All findings are saved locally in `audit_reports.db` and displayed on the Web Dashboard.
+## Phase 1 Architecture: Modular Multi-Agent Core
+
+```text
+cyber-audit-agent/
+├── agents/
+│   ├── base.py                  # Shared Gemini function-calling BaseAgent & AgentResult
+│   ├── code_audit_agent.py      # Specialized OWASP & secret-scanning code auditor
+│   ├── server_monitor_agent.py  # Specialized Ubuntu VPS log, port & process monitor
+│   ├── report_agent.py          # Correlates sub-agent outputs into unified reports
+│   └── orchestrator.py          # Resilient continuous loop + Start/Pause/Stop manager
+├── tools.py                     # Scoped defensive tools (Code Audit + Server Monitor)
+├── database.py                  # Local SQLite persistence (findings + agent breakdown)
+├── main.py                      # FastAPI web server & REST API
+└── templates/index.html         # Live Multi-Agent Pipeline Web Dashboard
+```
+
+### How Each Cycle Works
+1. **Concurrent Inspection:** `MultiAgentOrchestrator` dispatches `CodeAuditAgent` and `ServerMonitorAgent` concurrently.
+2. **Correlation & Synthesis:** `ReportAgent` correlates findings from both agents, computes the highest accurate severity, and produces a unified defensive report.
+3. **Resilient Loop:** Runs continuously until manually paused or stopped; transient API/network errors trigger automatic retry backoff without ever auto-stopping.
 
 ## VPS Setup (Ubuntu, No Docker)
 
