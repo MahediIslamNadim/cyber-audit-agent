@@ -96,12 +96,19 @@ def bootstrap_admin_user() -> None:
 
 
 def get_client_ip(request: Request) -> str:
+    """
+    Extracts client IP safely behind Nginx.
+    Prioritizes X-Real-IP (overwritten by Nginx with $remote_addr) so attackers cannot
+    spoof X-Forwarded-For to bypass login brute-force rate limiting.
+    """
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip and real_ip.strip():
+        return real_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     return request.client.host if request.client else "unknown"
 
 

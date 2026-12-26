@@ -19,6 +19,13 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+def _env_float(key: str, default: float, min_val: float = 10.0) -> float:
+    try:
+        return max(min_val, float(os.getenv(key) or str(default)))
+    except ValueError:
+        return default
+
+
 def _summarize_tool_result(result: object) -> str:
     if isinstance(result, dict):
         if "error" in result:
@@ -192,33 +199,33 @@ class LLMRouter:
 
     def reload(self) -> Dict[str, Any]:
         """Re-reads LLM configuration from environment variables (called on boot & Web Setup save)."""
-        self.primary_provider: str = os.getenv("LLM_PROVIDER", "freellmapi").strip().lower()
-        raw_order = os.getenv("LLM_FALLBACK_ORDER", f"{self.primary_provider},custom_http,gemini")
+        self.primary_provider: str = (os.getenv("LLM_PROVIDER") or "freellmapi").strip().lower()
+        raw_order = os.getenv("LLM_FALLBACK_ORDER") or f"{self.primary_provider},custom_http,gemini"
         self.fallback_order: List[str] = [p.strip().lower() for p in raw_order.split(",") if p.strip()]
         if self.primary_provider and self.primary_provider not in self.fallback_order:
             self.fallback_order.insert(0, self.primary_provider)
 
-        self.timeout: float = float(os.getenv("LLM_TIMEOUT_SECONDS", "90"))
+        self.timeout: float = _env_float("LLM_TIMEOUT_SECONDS", 90.0, min_val=10.0)
 
         # OpenAI-compatible (freellmapi)
-        self.freellm_base_url: str = os.getenv("FREELLM_BASE_URL", "").strip().rstrip("/")
-        self.freellm_api_key: str = os.getenv("FREELLM_API_KEY", "dummy-key").strip()
-        self.freellm_model: str = os.getenv("FREELLM_MODEL", "gpt-4o-mini").strip()
-        self.freellm_native_tools: bool = os.getenv("FREELLM_NATIVE_TOOLS", "false").lower() == "true"
+        self.freellm_base_url: str = (os.getenv("FREELLM_BASE_URL") or "").strip().rstrip("/")
+        self.freellm_api_key: str = (os.getenv("FREELLM_API_KEY") or "dummy-key").strip()
+        self.freellm_model: str = (os.getenv("FREELLM_MODEL") or "gpt-4o-mini").strip()
+        self.freellm_native_tools: bool = (os.getenv("FREELLM_NATIVE_TOOLS") or "false").lower() == "true"
 
         # Custom HTTP POST
-        self.custom_url: str = os.getenv("CUSTOM_LLM_URL", "").strip()
-        self.custom_api_key: str = os.getenv("CUSTOM_LLM_API_KEY", "").strip()
-        self.custom_auth_header: str = os.getenv("CUSTOM_LLM_AUTH_HEADER", "Authorization").strip()
-        self.custom_auth_prefix: str = os.getenv("CUSTOM_LLM_AUTH_PREFIX", "Bearer").strip()
-        self.custom_prompt_field: str = os.getenv("CUSTOM_LLM_PROMPT_FIELD", "prompt").strip() or "prompt"
-        self.custom_system_field: str = os.getenv("CUSTOM_LLM_SYSTEM_FIELD", "system").strip()
-        self.custom_model: str = os.getenv("CUSTOM_LLM_MODEL", "").strip()
-        self.custom_response_path: str = os.getenv("CUSTOM_LLM_RESPONSE_PATH", "").strip()
+        self.custom_url: str = (os.getenv("CUSTOM_LLM_URL") or "").strip()
+        self.custom_api_key: str = (os.getenv("CUSTOM_LLM_API_KEY") or "").strip()
+        self.custom_auth_header: str = (os.getenv("CUSTOM_LLM_AUTH_HEADER") or "Authorization").strip()
+        self.custom_auth_prefix: str = (os.getenv("CUSTOM_LLM_AUTH_PREFIX") or "Bearer").strip()
+        self.custom_prompt_field: str = (os.getenv("CUSTOM_LLM_PROMPT_FIELD") or "prompt").strip() or "prompt"
+        self.custom_system_field: str = (os.getenv("CUSTOM_LLM_SYSTEM_FIELD") or "system").strip()
+        self.custom_model: str = (os.getenv("CUSTOM_LLM_MODEL") or "").strip()
+        self.custom_response_path: str = (os.getenv("CUSTOM_LLM_RESPONSE_PATH") or "").strip()
 
         # Google Gemini
-        self.gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-        self.gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        self.gemini_api_key: str = (os.getenv("GEMINI_API_KEY") or "").strip()
+        self.gemini_model: str = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
         self._gemini_client = (
             genai.Client(api_key=self.gemini_api_key)
             if (genai and self.gemini_api_key and self.gemini_api_key != "your_gemini_api_key_here")

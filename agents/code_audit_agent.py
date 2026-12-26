@@ -55,7 +55,7 @@ class CodeAuditAgent(BaseAgent):
         cycle_num: int,
         on_activity: Optional[Callable[[str], None]] = None,
     ) -> AgentResult:
-        target_dir = os.getenv("TARGET_AUDIT_DIR", "./sample_code")
+        target_dir = os.getenv("TARGET_AUDIT_DIR") or "./sample_code"
         memory_context = self._build_pattern_memory_context()
         fp_context = self._build_false_positive_context()
         prompt = (

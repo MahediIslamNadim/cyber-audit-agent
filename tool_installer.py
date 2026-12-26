@@ -1,12 +1,13 @@
 import os
 import re
 import sys
+import shlex
 import shutil
 import logging
 import importlib.util
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Union
 from event_bus import event_bus
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ SAFE_TOOL_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 SAFE_PKG_PATTERN = re.compile(r"^[a-zA-Z0-9._/@:+-]{1,140}$")
 BLOCKED_BINARIES = {
     "sh", "bash", "zsh", "dash", "fish", "csh", "ksh",
+    "python", "python3", "perl", "ruby", "node", "php",
+    "nc", "ncat", "netcat", "socat", "crontab",
     "rm", "rmdir", "dd", "mkfs", "fdisk", "parted",
     "shutdown", "reboot", "poweroff", "halt", "init",
     "passwd", "useradd", "userdel", "usermod", "su", "sudo",
@@ -57,6 +60,20 @@ BLOCKED_BINARIES = {
     "kill", "pkill", "killall", "ufw", "iptables", "nft", "systemctl",
 }
 _APT_UPDATED = False
+
+
+def _normalize_args(args: Optional[Union[List[str], str]]) -> List[str]:
+    """Handles both list arguments and single string arguments emitted by free/ReAct LLMs."""
+    if not args:
+        return []
+    if isinstance(args, str):
+        try:
+            return shlex.split(args)
+        except ValueError:
+            return args.split()
+    if isinstance(args, (list, tuple)):
+        return [str(a) for a in args]
+    return [str(args)]
 
 
 def _extended_env() -> Dict[str, str]:
@@ -263,7 +280,7 @@ def ensure_tool_installed(
 
 def run_security_tool(
     tool_name: str,
-    args: Optional[List[str]] = None,
+    args: Optional[Union[List[str], str]] = None,
     manager: str = "auto",
     package_name: str = "",
 ) -> Dict[str, Any]:
@@ -295,9 +312,9 @@ def run_security_tool(
             "error": f"Package installed, but executable '{tool_name}' was not found in PATH.",
         }
 
-    safe_args = [str(a) for a in (args or [])]
+    safe_args = _normalize_args(args)
     try:
-        timeout = int(os.getenv("TOOL_EXEC_TIMEOUT") or "60")
+        timeout = max(5, int(os.getenv("TOOL_EXEC_TIMEOUT") or "60"))
     except ValueError:
         timeout = 60
 

@@ -50,7 +50,7 @@ def check_dependency_cves() -> Dict[str, Any]:
     Scans requirements.txt and package.json inside TARGET_AUDIT_DIR against the live
     OSV.dev vulnerability database (free, no API key required) to detect real CVEs.
     """
-    base = Path(os.getenv("TARGET_AUDIT_DIR", "./sample_code")).resolve()
+    base = Path(os.getenv("TARGET_AUDIT_DIR") or "./sample_code").resolve()
     deps: List[Tuple[str, str, str]] = []
     files_scanned: List[str] = []
 
@@ -67,7 +67,6 @@ def check_dependency_cves() -> Dict[str, Any]:
             files_scanned.append(str(pkg_json.relative_to(base)))
             deps.extend(_parse_package_json(pkg_json))
 
-    # Deduplicate (ecosystem, name, version)
     unique_deps = list(dict.fromkeys(deps))[:50]
     if not unique_deps:
         return {

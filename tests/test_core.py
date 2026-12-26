@@ -1,9 +1,16 @@
+from types import SimpleNamespace
 import database
 import tools
-from auth import hash_password, verify_password, create_access_token, decode_access_token
+from auth import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    decode_access_token,
+    get_client_ip,
+)
 from rule_engine import YAMLRuleEngine
 from action_executor import _validate_action
-from tool_installer import run_security_tool
+from tool_installer import run_security_tool, _normalize_args
 from sarif_export import build_sarif_report
 
 
@@ -18,6 +25,22 @@ def test_password_hashing_and_jwt():
     assert payload is not None
     assert payload["sub"] == "admin"
     assert payload["role"] == "admin"
+
+
+def test_client_ip_prevents_xff_spoofing():
+    # Nginx overwrites X-Real-IP with true $remote_addr; spoofed X-Forwarded-For must be ignored
+    req_with_real_ip = SimpleNamespace(
+        headers={"x-forwarded-for": "1.2.3.4, 203.0.113.50", "x-real-ip": "203.0.113.50"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert get_client_ip(req_with_real_ip) == "203.0.113.50"
+
+    # Without X-Real-IP, rightmost XFF entry added by proxy is used instead of leftmost spoofed entry
+    req_xff_only = SimpleNamespace(
+        headers={"x-forwarded-for": "1.2.3.4, 198.51.100.9"},
+        client=SimpleNamespace(host="127.0.0.1"),
+    )
+    assert get_client_ip(req_xff_only) == "198.51.100.9"
 
 
 def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
@@ -92,8 +115,12 @@ def test_path_traversal_prefix_bypass_blocked(tmp_path, monkeypatch):
     assert "Access denied" in res["error"]
 
 
-def test_tool_installer_blocks_destructive_binaries():
-    for dangerous in ("bash", "sh", "rm", "ufw", "kill", "/bin/sh", "../bin/ls"):
+def test_tool_installer_guardrails_and_arg_normalization():
+    assert _normalize_args(["-tuln", "-p"]) == ["-tuln", "-p"]
+    assert _normalize_args("-tuln --numeric") == ["-tuln", "--numeric"]
+    assert _normalize_args(None) == []
+
+    for dangerous in ("bash", "sh", "python3", "nc", "rm", "ufw", "kill", "/bin/sh", "../bin/ls"):
         res = run_security_tool(dangerous, ["-c", "echo hi"])
         assert res["success"] is False
         assert "error" in res
