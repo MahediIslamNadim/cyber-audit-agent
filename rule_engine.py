@@ -17,7 +17,7 @@ class YAMLRuleEngine:
     """Loads, validates, hot-reloads, and executes custom YAML security rules."""
 
     def __init__(self, rules_dir: str | None = None):
-        self.rules_dir = Path(rules_dir or os.getenv("RULES_DIR", "./rules")).resolve()
+        self.rules_dir = Path(rules_dir or os.getenv("RULES_DIR") or "./rules").resolve()
         self.rules: List[Dict[str, Any]] = []
         self.load_errors: List[str] = []
         self.reload()

@@ -28,7 +28,7 @@ SECRET_PATTERNS = [
 
 
 def _safe_base_dir() -> Path:
-    return Path(os.getenv("TARGET_AUDIT_DIR", "./sample_code")).resolve()
+    return Path(os.getenv("TARGET_AUDIT_DIR") or "./sample_code").resolve()
 
 
 def list_audit_files() -> Dict[str, Any]:
@@ -54,7 +54,7 @@ def list_audit_files() -> Dict[str, Any]:
 
 
 def read_code_file(relative_path: str) -> Dict[str, Any]:
-    """Safely read a source code file inside TARGET_AUDIT_DIR (prevents path traversal)."""
+    """Safely read a source code file inside TARGET_AUDIT_DIR (strict path traversal protection)."""
     base = _safe_base_dir()
     target = (base / relative_path).resolve()
 

@@ -6,19 +6,20 @@ from typing import Any, Dict, List, Optional
 DB_NAME = "audit_reports.db"
 
 
-def _connect() -> sqlite3.Connection:
-    """Opens a SQLite connection with a 30s busy timeout to prevent lock errors under concurrent agents."""
+def _get_conn(row_factory: bool = False) -> sqlite3.Connection:
+    """Returns a concurrency-safe SQLite connection with busy timeout for 24/7 multi-agent threads."""
     conn = sqlite3.connect(DB_NAME, timeout=30.0)
     conn.execute("PRAGMA busy_timeout = 30000")
+    if row_factory:
+        conn.row_factory = sqlite3.Row
     return conn
 
 
 def init_db() -> None:
-    conn = _connect()
+    conn = _get_conn()
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
     cursor = conn.cursor()
-    # Enable Write-Ahead Logging (WAL) for safe concurrent reads & writes
-    cursor.execute("PRAGMA journal_mode = WAL")
-    cursor.execute("PRAGMA synchronous = NORMAL")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS findings (
@@ -131,7 +132,7 @@ def save_finding(
     tools_used: str = "",
     agent_breakdown: str = "",
 ) -> None:
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -153,8 +154,7 @@ def save_finding(
 
 
 def get_recent_findings(limit: int = 30) -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM findings ORDER BY id DESC LIMIT ?", (limit,))
     rows = [dict(row) for row in cursor.fetchall()]
@@ -192,7 +192,7 @@ def upsert_bug_issue(
 
     fp = compute_finding_fingerprint(clean_file, clean_title, clean_cat)
 
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         "SELECT id, status, occurrences FROM bug_issues WHERE fingerprint = ?",
@@ -284,8 +284,7 @@ def upsert_bug_issue(
 
 
 def get_bug_issues(status_filter: Optional[str] = None, limit: int = 50) -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     if status_filter and status_filter in ("open", "false_positive", "resolved"):
         cursor.execute(
@@ -315,7 +314,7 @@ def get_bug_issues(status_filter: Optional[str] = None, limit: int = 50) -> List
 
 
 def get_bug_issue_counts() -> Dict[str, int]:
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT status, COUNT(*) FROM bug_issues GROUP BY status")
     counts = {"open": 0, "false_positive": 0, "resolved": 0}
@@ -327,8 +326,7 @@ def get_bug_issue_counts() -> Dict[str, int]:
 
 
 def get_bug_issue_by_id(issue_id: int) -> Optional[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM bug_issues WHERE id = ?", (issue_id,))
     row = cursor.fetchone()
@@ -339,7 +337,7 @@ def get_bug_issue_by_id(issue_id: int) -> Optional[Dict]:
 def update_bug_issue_status(issue_id: int, status: str, updated_by: str) -> bool:
     if status not in ("open", "false_positive", "resolved"):
         return False
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE bug_issues SET status = ?, updated_by = ? WHERE id = ?",
@@ -353,7 +351,7 @@ def update_bug_issue_status(issue_id: int, status: str, updated_by: str) -> bool
 
 def save_bug_issue_patch(issue_id: int, patch_diff: str) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         "UPDATE bug_issues SET patch_diff = ?, patch_generated_at = ? WHERE id = ?",
@@ -364,8 +362,7 @@ def save_bug_issue_patch(issue_id: int, patch_diff: str) -> None:
 
 
 def get_false_positive_summaries(limit: int = 20) -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -398,7 +395,7 @@ def upsert_pattern(
     if not clean_name:
         return False
 
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         "SELECT id, occurrences, regex_signature FROM learned_patterns WHERE LOWER(pattern_name) = LOWER(?)",
@@ -464,8 +461,7 @@ def upsert_pattern(
 
 
 def get_learned_patterns(limit: int = 50) -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -481,8 +477,7 @@ def get_learned_patterns(limit: int = 50) -> List[Dict]:
 
 
 def get_regex_patterns() -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -501,8 +496,7 @@ def get_regex_patterns() -> List[Dict]:
 # --- User & Security Audit Trail Helpers (Phase 3) ---
 
 def get_user_by_username(username: str) -> Optional[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM users WHERE username = ?", (username.strip(),))
     row = cursor.fetchone()
@@ -511,7 +505,7 @@ def get_user_by_username(username: str) -> Optional[Dict]:
 
 
 def count_users() -> int:
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("SELECT COUNT(*) FROM users")
     total = cursor.fetchone()[0]
@@ -521,7 +515,7 @@ def count_users() -> int:
 
 def create_user(username: str, password_hash: str, role: str = "admin") -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -536,7 +530,7 @@ def create_user(username: str, password_hash: str, role: str = "admin") -> None:
 
 def update_user_last_login(username: str) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("UPDATE users SET last_login_at = ? WHERE username = ?", (now, username))
     conn.commit()
@@ -544,7 +538,7 @@ def update_user_last_login(username: str) -> None:
 
 
 def update_user_password(username: str, new_password_hash: str) -> None:
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute("UPDATE users SET password_hash = ? WHERE username = ?", (new_password_hash, username))
     conn.commit()
@@ -553,7 +547,7 @@ def update_user_password(username: str, new_password_hash: str) -> None:
 
 def log_auth_event(username: str, action: str, ip_address: str, status: str) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -567,8 +561,7 @@ def log_auth_event(username: str, action: str, ip_address: str, status: str) -> 
 
 
 def get_recent_auth_logs(limit: int = 20) -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM auth_audit_logs ORDER BY id DESC LIMIT ?", (limit,))
     rows = [dict(row) for row in cursor.fetchall()]
@@ -587,7 +580,7 @@ def create_pending_action(
     agent_name: str = "ServerMonitorAgent",
 ) -> tuple[int, bool]:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -625,8 +618,7 @@ def create_pending_action(
 
 
 def get_pending_actions(limit: int = 30) -> List[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -642,8 +634,7 @@ def get_pending_actions(limit: int = 30) -> List[Dict]:
 
 
 def get_pending_action_by_id(action_id: int) -> Optional[Dict]:
-    conn = _connect()
-    conn.row_factory = sqlite3.Row
+    conn = _get_conn(row_factory=True)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM pending_actions WHERE id = ?", (action_id,))
     row = cursor.fetchone()
@@ -658,7 +649,7 @@ def update_pending_action_status(
     execution_output: str = "",
 ) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    conn = _connect()
+    conn = _get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """

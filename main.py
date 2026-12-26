@@ -351,7 +351,7 @@ async def api_update_config(
     orchestrator.reload_config()
     if "RULES_DIR" in save_result["updated_keys"]:
         from pathlib import Path
-        rule_engine.rules_dir = Path(os.getenv("RULES_DIR", "./rules")).resolve()
+        rule_engine.rules_dir = Path(os.getenv("RULES_DIR") or "./rules").resolve()
         rule_engine.reload()
 
     log_auth_event(
@@ -430,12 +430,16 @@ async def api_generate_patch(
     request: Request,
     user: dict = Depends(require_auth),
 ):
-    res = await asyncio.to_thread(
-        orchestrator.patch_agent.generate_patch_for_issue,
-        llm_router,
-        issue_id,
-        orchestrator._set_activity,
-    )
+    try:
+        res = await asyncio.to_thread(
+            orchestrator.patch_agent.generate_patch_for_issue,
+            llm_router,
+            issue_id,
+            orchestrator._set_activity,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
     log_auth_event(user["username"], f"issue:{issue_id}:generate_patch", get_client_ip(request), "ok")

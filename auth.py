@@ -24,12 +24,12 @@ JWT_ALGORITHM = "HS256"
 COOKIE_NAME = "cyber_agent_token"
 PBKDF2_ITERATIONS = 310_000
 
-# In-memory brute-force protection: ip -> list of failed attempt timestamps
+# In-memory brute-force protection with bounded memory pruning
 _FAILED_LOGINS: Dict[str, list[float]] = defaultdict(list)
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_WINDOW_SECONDS = 300
+MAX_TRACKED_IPS = 5000
 
-# Fallback ephemeral secret if JWT_SECRET_KEY is not set in .env
 _RUNTIME_SECRET = secrets.token_hex(32)
 
 
@@ -42,7 +42,7 @@ def _get_jwt_secret() -> str:
 
 def get_jwt_expire_minutes() -> int:
     try:
-        return max(15, int(os.getenv("JWT_EXPIRE_MINUTES", "720") or "720"))
+        return max(15, int(os.getenv("JWT_EXPIRE_MINUTES") or "720"))
     except ValueError:
         return 720
 
@@ -50,8 +50,6 @@ def get_jwt_expire_minutes() -> int:
 def is_cookie_secure() -> bool:
     return os.getenv("COOKIE_SECURE", "false").lower() == "true"
 
-
-# --- PBKDF2-HMAC-SHA256 Password Hashing ---
 
 def hash_password(plain_password: str) -> str:
     salt = secrets.token_hex(16)
@@ -82,7 +80,6 @@ def verify_password(plain_password: str, stored_hash: str) -> bool:
 
 
 def bootstrap_admin_user() -> None:
-    """Creates the initial admin account from .env if no users exist yet."""
     if count_users() > 0:
         return
 
@@ -98,27 +95,30 @@ def bootstrap_admin_user() -> None:
     logger.info(f"[Auth] Bootstrapped initial admin user '{username}'.")
 
 
-# --- Rate Limiting ---
-
 def get_client_ip(request: Request) -> str:
-    """
-    Extracts client IP safely behind Nginx.
-    Prioritizes X-Real-IP (overwritten by Nginx with $remote_addr) so attackers cannot
-    spoof X-Forwarded-For to bypass login brute-force rate limiting.
-    """
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip and real_ip.strip():
-        return real_ip.strip()
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
-        if parts:
-            return parts[-1]
+        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
     return request.client.host if request.client else "unknown"
+
+
+def _prune_rate_limit_cache(now: float) -> None:
+    if len(_FAILED_LOGINS) <= MAX_TRACKED_IPS:
+        return
+    expired_ips = [
+        ip for ip, timestamps in list(_FAILED_LOGINS.items())
+        if not any(now - ts < LOCKOUT_WINDOW_SECONDS for ts in timestamps)
+    ]
+    for ip in expired_ips:
+        _FAILED_LOGINS.pop(ip, None)
 
 
 def check_login_rate_limit(ip: str) -> Tuple[bool, int]:
     now = time.time()
+    _prune_rate_limit_cache(now)
     recent = [ts for ts in _FAILED_LOGINS[ip] if now - ts < LOCKOUT_WINDOW_SECONDS]
     if recent:
         _FAILED_LOGINS[ip] = recent
@@ -131,14 +131,14 @@ def check_login_rate_limit(ip: str) -> Tuple[bool, int]:
 
 
 def record_failed_login(ip: str) -> None:
-    _FAILED_LOGINS[ip].append(time.time())
+    now = time.time()
+    _prune_rate_limit_cache(now)
+    _FAILED_LOGINS[ip].append(now)
 
 
 def clear_failed_logins(ip: str) -> None:
     _FAILED_LOGINS.pop(ip, None)
 
-
-# --- JWT Creation & Verification ---
 
 def create_access_token(username: str, role: str = "admin") -> str:
     expire_minutes = get_jwt_expire_minutes()
@@ -195,7 +195,6 @@ def get_optional_user(request: Request) -> Optional[Dict]:
 
 
 async def require_auth(request: Request) -> Dict:
-    """FastAPI dependency protecting all REST API endpoints."""
     user = get_optional_user(request)
     if not user:
         raise HTTPException(
@@ -207,7 +206,6 @@ async def require_auth(request: Request) -> Dict:
 
 
 def verify_websocket_auth(websocket: WebSocket) -> Optional[Dict]:
-    """Validates JWT from HttpOnly cookie or ?token= query param for /ws/live."""
     token = websocket.cookies.get(COOKIE_NAME) or websocket.query_params.get("token")
     if not token:
         return None

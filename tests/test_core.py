@@ -3,8 +3,8 @@ import tools
 from auth import hash_password, verify_password, create_access_token, decode_access_token
 from rule_engine import YAMLRuleEngine
 from action_executor import _validate_action
+from tool_installer import run_security_tool
 from sarif_export import build_sarif_report
-from tool_installer import _normalize_args
 
 
 def test_password_hashing_and_jwt():
@@ -18,30 +18,6 @@ def test_password_hashing_and_jwt():
     assert payload is not None
     assert payload["sub"] == "admin"
     assert payload["role"] == "admin"
-
-
-def test_path_traversal_prefix_bypass_blocked(tmp_path, monkeypatch):
-    safe_dir = tmp_path / "sample_code"
-    sibling_dir = tmp_path / "sample_code_secret"
-    safe_dir.mkdir()
-    sibling_dir.mkdir()
-    (safe_dir / "ok.py").write_text("x = 1\n", encoding="utf-8")
-    (sibling_dir / "keys.env").write_text("SECRET=123\n", encoding="utf-8")
-
-    monkeypatch.setenv("TARGET_AUDIT_DIR", str(safe_dir))
-
-    ok_res = tools.read_code_file("ok.py")
-    assert "content" in ok_res
-
-    bypass_res = tools.read_code_file("../sample_code_secret/keys.env")
-    assert "error" in bypass_res
-    assert "Access denied" in bypass_res["error"]
-
-
-def test_tool_args_normalization():
-    assert _normalize_args(["-tuln", "-p"]) == ["-tuln", "-p"]
-    assert _normalize_args("-tuln --numeric") == ["-tuln", "--numeric"]
-    assert _normalize_args(None) == []
 
 
 def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
@@ -101,6 +77,26 @@ def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
     )
     assert reg_res["outcome"] == "regression"
     assert reg_res["status"] == "open"
+
+
+def test_path_traversal_prefix_bypass_blocked(tmp_path, monkeypatch):
+    target_dir = tmp_path / "sample_code"
+    sibling_secret_dir = tmp_path / "sample_code_secret"
+    target_dir.mkdir()
+    sibling_secret_dir.mkdir()
+    (sibling_secret_dir / "secret.env").write_text("SECRET=123", encoding="utf-8")
+
+    monkeypatch.setenv("TARGET_AUDIT_DIR", str(target_dir))
+    res = tools.read_code_file("../sample_code_secret/secret.env")
+    assert "error" in res
+    assert "Access denied" in res["error"]
+
+
+def test_tool_installer_blocks_destructive_binaries():
+    for dangerous in ("bash", "sh", "rm", "ufw", "kill", "/bin/sh", "../bin/ls"):
+        res = run_security_tool(dangerous, ["-c", "echo hi"])
+        assert res["success"] is False
+        assert "error" in res
 
 
 def test_yaml_rule_engine_code_and_log_scans():

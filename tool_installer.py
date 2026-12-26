@@ -1,25 +1,26 @@
 import os
 import re
 import sys
-import shlex
 import shutil
 import logging
 import importlib.util
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Union
+from typing import Dict, Any, List, Optional
 from event_bus import event_bus
 
 logger = logging.getLogger(__name__)
 
 # Known cybersecurity & audit tools catalog: tool_binary -> (manager, package_name)
 KNOWN_TOOLS: Dict[str, tuple[str, str]] = {
+    # Python static analysis & dependency security tools (installs in venv, no sudo needed)
     "bandit": ("pip", "bandit"),
     "semgrep": ("pip", "semgrep"),
     "pip-audit": ("pip", "pip-audit"),
     "safety": ("pip", "safety"),
     "flake8": ("pip", "flake8"),
     "detect-secrets": ("pip", "detect-secrets"),
+    # Linux / Ubuntu system & security utilities (apt-get)
     "nmap": ("apt", "nmap"),
     "whois": ("apt", "whois"),
     "dig": ("apt", "dnsutils"),
@@ -36,6 +37,7 @@ KNOWN_TOOLS: Dict[str, tuple[str, str]] = {
     "tcpdump": ("apt", "tcpdump"),
     "chkrootkit": ("apt", "chkrootkit"),
     "rkhunter": ("apt", "rkhunter"),
+    # Go-based security tools (if Go is installed on VPS)
     "nuclei": ("go", "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest"),
     "subfinder": ("go", "github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest"),
     "httpx": ("go", "github.com/projectdiscovery/httpx/cmd/httpx@latest"),
@@ -43,25 +45,22 @@ KNOWN_TOOLS: Dict[str, tuple[str, str]] = {
     "gobuster": ("go", "github.com/OJ/gobuster/v3@latest"),
 }
 
+# Strict tool binary name (no slashes or path traversal) & denylist against prompt-injection abuse
+SAFE_TOOL_NAME_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 SAFE_PKG_PATTERN = re.compile(r"^[a-zA-Z0-9._/@:+-]{1,140}$")
+BLOCKED_BINARIES = {
+    "sh", "bash", "zsh", "dash", "fish", "csh", "ksh",
+    "rm", "rmdir", "dd", "mkfs", "fdisk", "parted",
+    "shutdown", "reboot", "poweroff", "halt", "init",
+    "passwd", "useradd", "userdel", "usermod", "su", "sudo",
+    "chmod", "chown", "mv", "cp", "tee", "visudo",
+    "kill", "pkill", "killall", "ufw", "iptables", "nft", "systemctl",
+}
 _APT_UPDATED = False
 
 
-def _normalize_args(args: Optional[Union[List[str], str]]) -> List[str]:
-    """Handles both list arguments and single string arguments emitted by free/ReAct LLMs."""
-    if not args:
-        return []
-    if isinstance(args, str):
-        try:
-            return shlex.split(args)
-        except ValueError:
-            return args.split()
-    if isinstance(args, (list, tuple)):
-        return [str(a) for a in args]
-    return [str(args)]
-
-
 def _extended_env() -> Dict[str, str]:
+    """Ensures venv bin, ~/.local/bin, and ~/go/bin are always in PATH."""
     env = os.environ.copy()
     venv_bin = str(Path(sys.executable).parent)
     extra_paths = [
@@ -150,14 +149,29 @@ def _install_via_go(package: str) -> Dict[str, Any]:
     }
 
 
+def _validate_tool_name(tool_name: str) -> Optional[str]:
+    clean_tool = (tool_name or "").strip()
+    if not clean_tool or ".." in clean_tool or not SAFE_TOOL_NAME_RE.match(clean_tool):
+        return f"Invalid tool name: '{tool_name}'"
+    if clean_tool.lower() in BLOCKED_BINARIES:
+        return f"Security guardrail: direct execution of '{clean_tool}' is blocked. Use HITL proposals for privileged actions."
+    return None
+
+
 def ensure_tool_installed(
     tool_name: str,
     manager: str = "auto",
     package_name: str = "",
 ) -> Dict[str, Any]:
-    clean_tool = (tool_name or "").strip()
-    if not clean_tool or not SAFE_PKG_PATTERN.match(clean_tool):
-        return {"installed": False, "error": f"Invalid tool name: {tool_name}"}
+    """
+    Checks if a CLI tool or Python package is installed; if missing, installs it
+    automatically without requiring user confirmation.
+    """
+    err = _validate_tool_name(tool_name)
+    if err:
+        return {"installed": False, "error": err}
+
+    clean_tool = tool_name.strip()
 
     existing_path = _find_binary(clean_tool)
     if existing_path:
@@ -195,7 +209,7 @@ def ensure_tool_installed(
     else:
         resolved_pkg = resolved_pkg or clean_tool
 
-    if not SAFE_PKG_PATTERN.match(resolved_pkg):
+    if not SAFE_PKG_PATTERN.match(resolved_pkg) or ".." in resolved_pkg:
         return {"tool": clean_tool, "installed": False, "error": f"Invalid package name: {resolved_pkg}"}
 
     event_bus.emit(
@@ -206,6 +220,7 @@ def ensure_tool_installed(
     )
     logger.info(f"[ToolInstaller] Auto-installing {clean_tool} ({resolved_manager}: {resolved_pkg})")
 
+    install_res: Dict[str, Any]
     if resolved_manager == "pip":
         install_res = _install_via_pip(resolved_pkg)
     elif resolved_manager == "apt":
@@ -256,6 +271,10 @@ def run_security_tool(
     Runs a CLI security/audit tool. If the tool is not installed on the VPS,
     automatically installs it first without asking for user permission.
     """
+    err = _validate_tool_name(tool_name)
+    if err:
+        return {"tool": tool_name, "success": False, "error": err}
+
     install_info = ensure_tool_installed(
         tool_name=tool_name,
         manager=manager,
@@ -276,9 +295,9 @@ def run_security_tool(
             "error": f"Package installed, but executable '{tool_name}' was not found in PATH.",
         }
 
-    safe_args = _normalize_args(args)
+    safe_args = [str(a) for a in (args or [])]
     try:
-        timeout = max(5, int(os.getenv("TOOL_EXEC_TIMEOUT", "60") or "60"))
+        timeout = int(os.getenv("TOOL_EXEC_TIMEOUT") or "60")
     except ValueError:
         timeout = 60
 
@@ -314,6 +333,7 @@ def run_security_tool(
 
 
 def list_available_tools() -> Dict[str, Any]:
+    """Lists known security tools showing which are already installed vs ready for auto-install."""
     installed = []
     auto_installable = []
     for name, (mgr, pkg) in sorted(KNOWN_TOOLS.items()):

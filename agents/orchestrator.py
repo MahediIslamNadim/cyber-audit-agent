@@ -26,6 +26,13 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def _env_int(key: str, default: int) -> int:
+    try:
+        return int(os.getenv(key) or str(default))
+    except ValueError:
+        return default
+
+
 class MultiAgentOrchestrator:
     """
     World-Class Modular Multi-Agent Core:
@@ -57,9 +64,9 @@ class MultiAgentOrchestrator:
         self.reload_config()
 
     def reload_config(self) -> None:
-        self.loop_delay_seconds: int = int(os.getenv("LOOP_DELAY_SECONDS", "15"))
-        self.retry_seconds: int = int(os.getenv("ERROR_RETRY_SECONDS", "20"))
-        self.max_tool_steps: int = int(os.getenv("MAX_TOOL_STEPS", "6"))
+        self.loop_delay_seconds: int = max(2, _env_int("LOOP_DELAY_SECONDS", 15))
+        self.retry_seconds: int = max(5, _env_int("ERROR_RETRY_SECONDS", 20))
+        self.max_tool_steps: int = max(1, _env_int("MAX_TOOL_STEPS", 6))
         self.enable_code_audit: bool = os.getenv("ENABLE_CODE_AUDIT", "true").lower() == "true"
         self.enable_server_monitor: bool = os.getenv("ENABLE_SERVER_MONITOR", "true").lower() == "true"
         self.enable_threat_intel: bool = os.getenv("ENABLE_THREAT_INTEL", "true").lower() == "true"
@@ -162,7 +169,6 @@ class MultiAgentOrchestrator:
             level="system",
         )
 
-        # Step 1: Concurrent CodeAuditAgent + ServerMonitorAgent + ThreatIntelAgent
         coros = []
         if self.enable_code_audit:
             coros.append(self._run_sub_agent("CodeAuditAgent", self.code_agent.execute_cycle, cycle_num))
@@ -179,7 +185,6 @@ class MultiAgentOrchestrator:
         if all(r.error for r in sub_results):
             raise RuntimeError("; ".join(f"{r.agent_name}: {r.error}" for r in sub_results))
 
-        # Step 2: ReportAgent correlation
         self.agent_statuses["ReportAgent"]["status"] = "running"
         self._broadcast_state()
         event_bus.emit(
@@ -211,7 +216,6 @@ class MultiAgentOrchestrator:
             self._broadcast_state()
             raise exc
 
-        # Step 3: Finding Deduplication (Fingerprint Hash) + Auto-Patch for HIGH new/regression issues
         triage_stats = {"new": 0, "duplicate": 0, "suppressed_fp": 0, "regression": 0, "actionable_ids": [], "high_new_ids": []}
         self.agent_statuses["FindingTriageAgent"]["status"] = "running"
         self._broadcast_state()
@@ -242,7 +246,6 @@ class MultiAgentOrchestrator:
             self.agent_statuses["FindingTriageAgent"]["status"] = "error"
             self._broadcast_state()
 
-        # Step 4: PatternLearnerAgent
         self.agent_statuses["PatternLearnerAgent"]["status"] = "running"
         self._broadcast_state()
         try:
@@ -274,7 +277,6 @@ class MultiAgentOrchestrator:
             self.agent_statuses["PatternLearnerAgent"]["status"] = "error"
             self._broadcast_state()
 
-        # Step 5: Persist unified report to SQLite
         all_tools = sorted({t for r in sub_results for t in r.tools_used})
         breakdown = [
             {
@@ -287,7 +289,7 @@ class MultiAgentOrchestrator:
             for r in sub_results
         ]
 
-        target_label = f"Multi-Agent Cycle #{cycle_num} ({os.getenv('TARGET_AUDIT_DIR', './sample_code')})"
+        target_label = f"Multi-Agent Cycle #{cycle_num} ({os.getenv('TARGET_AUDIT_DIR') or './sample_code'})"
         save_finding(
             iteration=cycle_num,
             target=target_label,
@@ -297,7 +299,6 @@ class MultiAgentOrchestrator:
             agent_breakdown=json.dumps(breakdown),
         )
 
-        # Step 6: Smart Deduplicated Telegram Alerting
         total_triaged = (
             triage_stats["new"]
             + triage_stats["duplicate"]

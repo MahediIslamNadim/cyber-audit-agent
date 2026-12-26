@@ -72,7 +72,7 @@ def _clean_diff_output(raw_text: str) -> str:
 def _safe_read_source(file_path: str) -> str:
     if not file_path or file_path in ("vps-server", "general"):
         return ""
-    base = Path(os.getenv("TARGET_AUDIT_DIR", "./sample_code")).resolve()
+    base = Path(os.getenv("TARGET_AUDIT_DIR") or "./sample_code").resolve()
     candidate = (base / file_path).resolve()
     if not candidate.is_relative_to(base):
         return ""
