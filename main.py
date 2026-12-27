@@ -326,7 +326,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +375,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +470,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +511,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
