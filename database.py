@@ -1,7 +1,7 @@
 import hashlib
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional
 
 DB_NAME = "audit_reports.db"
@@ -159,6 +159,56 @@ def get_recent_findings(limit: int = 30) -> List[Dict]:
     with _db_conn(row_factory=True) as conn:
         cursor = conn.execute("SELECT * FROM findings ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(row) for row in cursor.fetchall()]
+
+
+# --- Daily Maintenance, Retention & Digest Stats ---
+
+def prune_old_records(retention_days: int = 30) -> Dict[str, int]:
+    """Deletes old raw findings and auth logs beyond retention_days to protect VPS disk space."""
+    days = max(3, int(retention_days))
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    with _db_conn() as conn:
+        c1 = conn.execute("DELETE FROM findings WHERE created_at < ?", (cutoff,))
+        c2 = conn.execute("DELETE FROM auth_audit_logs WHERE created_at < ?", (cutoff,))
+        conn.execute("PRAGMA optimize")
+        return {
+            "retention_days": days,
+            "findings_deleted": int(c1.rowcount or 0),
+            "auth_logs_deleted": int(c2.rowcount or 0),
+        }
+
+
+def get_daily_summary_stats() -> Dict[str, Any]:
+    """Collects 24-hour executive security metrics for the Daily Digest."""
+    since_24h = (datetime.now() - timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S")
+    with _db_conn() as conn:
+        cycles_24h = conn.execute(
+            "SELECT COUNT(*) FROM findings WHERE created_at >= ?", (since_24h,)
+        ).fetchone()[0]
+        open_issues = conn.execute(
+            "SELECT COUNT(*) FROM bug_issues WHERE status = 'open'"
+        ).fetchone()[0]
+        open_high = conn.execute(
+            "SELECT COUNT(*) FROM bug_issues WHERE status = 'open' AND severity = 'HIGH'"
+        ).fetchone()[0]
+        open_medium = conn.execute(
+            "SELECT COUNT(*) FROM bug_issues WHERE status = 'open' AND severity = 'MEDIUM'"
+        ).fetchone()[0]
+        pending_actions = conn.execute(
+            "SELECT COUNT(*) FROM pending_actions WHERE status = 'pending'"
+        ).fetchone()[0]
+        total_patterns = conn.execute(
+            "SELECT COUNT(*) FROM learned_patterns"
+        ).fetchone()[0]
+
+    return {
+        "cycles_24h": int(cycles_24h),
+        "open_issues": int(open_issues),
+        "open_high": int(open_high),
+        "open_medium": int(open_medium),
+        "pending_actions": int(pending_actions),
+        "total_patterns": int(total_patterns),
+    }
 
 
 # --- Deduplicated Findings, False Positive & Auto-Patch Helpers ---

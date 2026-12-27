@@ -28,14 +28,12 @@ def test_password_hashing_and_jwt():
 
 
 def test_client_ip_prevents_xff_spoofing():
-    # Nginx overwrites X-Real-IP with true $remote_addr; spoofed X-Forwarded-For must be ignored
     req_with_real_ip = SimpleNamespace(
         headers={"x-forwarded-for": "1.2.3.4, 203.0.113.50", "x-real-ip": "203.0.113.50"},
         client=SimpleNamespace(host="127.0.0.1"),
     )
     assert get_client_ip(req_with_real_ip) == "203.0.113.50"
 
-    # Without X-Real-IP, rightmost XFF entry added by proxy is used instead of leftmost spoofed entry
     req_xff_only = SimpleNamespace(
         headers={"x-forwarded-for": "1.2.3.4, 198.51.100.9"},
         client=SimpleNamespace(host="127.0.0.1"),
@@ -100,6 +98,25 @@ def test_finding_deduplication_fp_and_regression(tmp_path, monkeypatch):
     )
     assert reg_res["outcome"] == "regression"
     assert reg_res["status"] == "open"
+
+
+def test_db_retention_and_daily_summary(tmp_path, monkeypatch):
+    test_db = str(tmp_path / "test_daily.db")
+    monkeypatch.setattr(database, "DB_NAME", test_db)
+    database.init_db()
+
+    database.save_finding(1, "cycle-1", "HIGH", "Recent report")
+    # Insert an old finding from 2020 to verify retention pruning
+    with database._db_conn() as conn:
+        conn.execute(
+            "INSERT INTO findings (iteration, target, severity, report, created_at) VALUES (0, 'old', 'LOW', 'old', '2020-01-01 00:00:00')"
+        )
+
+    prune_res = database.prune_old_records(retention_days=30)
+    assert prune_res["findings_deleted"] == 1
+
+    stats = database.get_daily_summary_stats()
+    assert stats["cycles_24h"] == 1
 
 
 def test_path_traversal_prefix_bypass_blocked(tmp_path, monkeypatch):

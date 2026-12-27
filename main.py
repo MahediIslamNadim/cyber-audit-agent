@@ -38,6 +38,7 @@ from auth import (
     verify_websocket_auth,
 )
 from config_manager import get_safe_config, save_config_updates
+from daily_scheduler import daily_scheduler, check_for_code_updates, apply_code_update
 from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
@@ -104,9 +105,11 @@ async def lifespan(app: FastAPI):
     bootstrap_admin_user()
     event_bus.set_loop(asyncio.get_running_loop())
     rule_engine.reload()
+    daily_scheduler.start()
     if os.getenv("AUTO_START", "true").lower() == "true" and llm_router.get_active_chain():
         orchestrator.start()
     yield
+    daily_scheduler.stop()
     orchestrator.stop()
 
 
@@ -237,6 +240,32 @@ async def api_change_password(
     return {"status": "password_updated"}
 
 
+# --- Daily Update & Maintenance Endpoints ---
+
+@app.get("/api/system/daily-status")
+async def api_daily_status(user: dict = Depends(require_auth)):
+    return daily_scheduler.get_status()
+
+
+@app.post("/api/system/check-updates")
+async def api_check_updates(user: dict = Depends(require_auth)):
+    info = await asyncio.to_thread(check_for_code_updates)
+    daily_scheduler.last_update_check = info
+    return info
+
+
+@app.post("/api/system/run-daily-now")
+async def api_run_daily_now(request: Request, user: dict = Depends(require_auth)):
+    log_auth_event(user["username"], "system:daily_run", get_client_ip(request), "ok")
+    return await daily_scheduler.run_daily_cycle(trigger=f"manual:{user['username']}")
+
+
+@app.post("/api/system/apply-update")
+async def api_apply_update(request: Request, user: dict = Depends(require_auth)):
+    log_auth_event(user["username"], "system:apply_update", get_client_ip(request), "started")
+    return await asyncio.to_thread(apply_code_update)
+
+
 # --- Interactive Security Copilot & Enterprise Export Endpoints ---
 
 @app.post("/api/copilot/chat")
@@ -333,6 +362,7 @@ async def api_get_config(user: dict = Depends(require_auth)):
     data = get_safe_config()
     data["llm_status"] = llm_router.get_status()
     data["telegram_enabled"] = telegram_notifier.enabled
+    data["daily_status"] = daily_scheduler.get_status()
     return data
 
 
@@ -349,6 +379,7 @@ async def api_update_config(
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
+    daily_scheduler.reload_config()
     if "RULES_DIR" in save_result["updated_keys"]:
         from pathlib import Path
         rule_engine.rules_dir = Path(os.getenv("RULES_DIR") or "./rules").resolve()
@@ -370,6 +401,7 @@ async def api_update_config(
         **save_result,
         "llm_status": llm_status,
         "telegram_enabled": telegram_notifier.enabled,
+        "daily_status": daily_scheduler.get_status(),
     }
 
 
@@ -590,6 +622,7 @@ async def get_status(user: dict = Depends(require_auth)):
         "last_error": orchestrator.last_error,
         "agents": orchestrator.agent_statuses,
         "llm": llm_router.get_status(),
+        "daily": daily_scheduler.get_status(),
         "issues": get_bug_issues(limit=40),
         "issue_counts": get_bug_issue_counts(),
         "patterns": patterns,

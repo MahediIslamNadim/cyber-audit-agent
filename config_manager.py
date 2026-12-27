@@ -57,6 +57,11 @@ ALLOWED_CONFIG_KEYS: Set[str] = {
     "WHITELISTED_IPS",
     # Threat Intel
     "ABUSEIPDB_API_KEY",
+    # Daily Update & Maintenance
+    "DAILY_UPDATE_ENABLED",
+    "DAILY_UPDATE_HOUR",
+    "AUTO_PULL_DAILY_UPDATES",
+    "DB_RETENTION_DAYS",
 }
 
 DEFAULTS: Dict[str, str] = {
@@ -94,6 +99,10 @@ DEFAULTS: Dict[str, str] = {
     "TELEGRAM_MIN_SEVERITY": "MEDIUM",
     "WHITELISTED_IPS": "127.0.0.1,::1",
     "ABUSEIPDB_API_KEY": "",
+    "DAILY_UPDATE_ENABLED": "true",
+    "DAILY_UPDATE_HOUR": "3",
+    "AUTO_PULL_DAILY_UPDATES": "false",
+    "DB_RETENTION_DAYS": "30",
 }
 
 
@@ -192,6 +201,8 @@ def save_config_updates(raw_updates: Dict[str, Any]) -> Dict[str, Any]:
         ("MAX_TOOL_STEPS", 1, 15),
         ("TOOL_EXEC_TIMEOUT", 10, 600),
         ("LLM_TIMEOUT_SECONDS", 10, 300),
+        ("DAILY_UPDATE_HOUR", 0, 23),
+        ("DB_RETENTION_DAYS", 3, 365),
     ):
         if num_key in clean_updates:
             try:

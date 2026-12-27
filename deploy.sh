@@ -9,24 +9,25 @@ APP_DIR="/home/${APP_USER}/cyber-audit-agent"
 REPO_URL="https://github.com/MahediIslamNadim/cyber-audit-agent.git"
 DOMAIN="${1:-_}"
 
-echo "=== [1/7] Installing Ubuntu system dependencies ==="
+echo "=== [1/8] Installing Ubuntu system dependencies ==="
 apt-get update -qq
 apt-get install -y -qq python3 python3-venv python3-pip nginx git ufw
 
-echo "=== [2/7] Creating dedicated non-root user (${APP_USER}) ==="
+echo "=== [2/8] Creating dedicated non-root user (${APP_USER}) ==="
 if ! id -u "${APP_USER}" >/dev/null 2>&1; then
   adduser --disabled-password --gecos "" "${APP_USER}"
 fi
 usermod -aG adm "${APP_USER}" || true
 
-echo "=== [3/7] Cloning / Updating repository ==="
+echo "=== [3/8] Cloning / Updating repository ==="
 if [ -d "${APP_DIR}/.git" ]; then
-  sudo -u "${APP_USER}" git -C "${APP_DIR}" pull origin main
+  sudo -u "${APP_USER}" git -C "${APP_DIR}" pull --ff-only origin main
 else
   sudo -u "${APP_USER}" git clone "${REPO_URL}" "${APP_DIR}"
 fi
+chmod +x "${APP_DIR}/scripts/daily_update.sh" || true
 
-echo "=== [4/7] Setting up Python venv & packages ==="
+echo "=== [4/8] Setting up Python venv & packages ==="
 sudo -u "${APP_USER}" bash -c "
   cd '${APP_DIR}'
   python3 -m venv venv
@@ -47,13 +48,13 @@ if [ ! -f "${APP_DIR}/.env" ]; then
   echo ">>> Generated initial Admin Password (user: admin): ${ADMIN_PASS}"
 fi
 
-echo "=== [5/7] Configuring scoped sudoers for unattended tool auto-install & HITL ==="
+echo "=== [5/8] Configuring scoped sudoers for auto-install, HITL & daily updates ==="
 cat <<EOF > /etc/sudoers.d/cyberagent
-${APP_USER} ALL=(ALL) NOPASSWD: /usr/bin/apt-get, /usr/sbin/ufw, /usr/bin/systemctl reload nginx
+${APP_USER} ALL=(ALL) NOPASSWD: /usr/bin/apt-get, /usr/sbin/ufw, /usr/bin/systemctl reload nginx, /usr/bin/systemctl restart cyberagent
 EOF
 chmod 0440 /etc/sudoers.d/cyberagent
 
-echo "=== [6/7] Installing systemd 24/7 service ==="
+echo "=== [6/8] Installing systemd 24/7 service ==="
 cat <<EOF > /etc/systemd/system/cyberagent.service
 [Unit]
 Description=Cybersecurity Multi-Agent Audit Platform
@@ -73,11 +74,37 @@ PrivateTmp=true
 WantedBy=multi-user.target
 EOF
 
+echo "=== [7/8] Installing systemd Daily Auto-Update Timer (03:30 daily) ==="
+cat <<EOF > /etc/systemd/system/cyberagent-update.service
+[Unit]
+Description=Daily Safe Auto-Update for Cybersecurity AI Agent
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=${APP_USER}
+WorkingDirectory=${APP_DIR}
+ExecStart=/usr/bin/env bash ${APP_DIR}/scripts/daily_update.sh
+EOF
+
+cat <<EOF > /etc/systemd/system/cyberagent-update.timer
+[Unit]
+Description=Run cyberagent-update daily at 03:30
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable cyberagent
 systemctl restart cyberagent
+systemctl enable --now cyberagent-update.timer
 
-echo "=== [7/7] Configuring Nginx Reverse Proxy (HTTP + WebSocket) ==="
+echo "=== [8/8] Configuring Nginx Reverse Proxy (HTTP + WebSocket) ==="
 cat <<EOF > /etc/nginx/sites-available/cyber-agent
 server {
     listen 80;
@@ -107,8 +134,9 @@ ufw allow 'Nginx Full' || true
 echo ""
 echo "=== Deployment Complete! ==="
 echo "1. Service status: sudo systemctl status cyberagent"
-echo "2. Health check:   curl http://127.0.0.1:8000/health"
-echo "3. Web Interface:  http://${DOMAIN}/login  (then open /setup to configure your freellmapi VPS)"
+echo "2. Daily timer:    sudo systemctl list-timers cyberagent-update.timer"
+echo "3. Health check:   curl http://127.0.0.1:8000/health"
+echo "4. Web Interface:  http://${DOMAIN}/login  (then open /setup to configure your freellmapi VPS)"
 if [ "${DOMAIN}" != "_" ]; then
-  echo "4. Enable HTTPS:   sudo apt install certbot python3-certbot-nginx -y && sudo certbot --nginx -d ${DOMAIN}"
+  echo "5. Enable HTTPS:   sudo apt install certbot python3-certbot-nginx -y && sudo certbot --nginx -d ${DOMAIN}"
 fi

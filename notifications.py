@@ -13,7 +13,7 @@ SEVERITY_RANK = {"INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3}
 
 
 class TelegramNotifier:
-    """Sends instant Telegram Bot alerts for HIGH/MEDIUM findings and pending approvals."""
+    """Sends instant Telegram Bot alerts for HIGH/MEDIUM findings, pending approvals, and daily digests."""
 
     def __init__(self):
         self.api_base = "https://api.telegram.org"
@@ -112,6 +112,33 @@ class TelegramNotifier:
             f"<b>Target:</b> <code>{html.escape(target)}</code>\n"
             f"<b>Reason:</b> {html.escape(reason)}\n\n"
             f"Open your Web Dashboard to <b>Approve</b> or <b>Reject</b> this action."
+        )
+        return self._send_html(msg)
+
+    def send_daily_digest(
+        self,
+        stats: Dict[str, Any],
+        update_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        if not self.enabled:
+            return {"sent": False, "reason": "Telegram disabled."}
+
+        update_line = (
+            f"⬆️ <b>Code Update Available:</b> {update_info.get('commits_behind', 0)} new commit(s) "
+            f"(<code>{html.escape(str(update_info.get('local_sha', '')))}</code> &rarr; "
+            f"<code>{html.escape(str(update_info.get('remote_sha', '')))}</code>)"
+            if update_info.get("update_available")
+            else "✅ <b>Codebase:</b> Up to date"
+        )
+
+        msg = (
+            f"📊 <b>Daily Cybersecurity SOC Digest</b>\n"
+            f"<b>Audit Cycles (Last 24h):</b> {stats.get('cycles_24h', 0)}\n"
+            f"<b>Open Issues:</b> {stats.get('open_issues', 0)} "
+            f"(HIGH: {stats.get('open_high', 0)}, MEDIUM: {stats.get('open_medium', 0)})\n"
+            f"<b>Pending HITL Actions:</b> {stats.get('pending_actions', 0)}\n"
+            f"<b>Mastered Bug Patterns:</b> {stats.get('total_patterns', 0)}\n"
+            f"{update_line}"
         )
         return self._send_html(msg)
 
