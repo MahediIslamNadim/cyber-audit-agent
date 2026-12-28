@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -118,6 +119,41 @@ def init_db() -> None:
                 execution_output TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 decided_at TEXT DEFAULT ''
+            )
+        """)
+
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS redteam_engagements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                description TEXT DEFAULT '',
+                active INTEGER NOT NULL DEFAULT 0,
+                allowed_domains TEXT NOT NULL DEFAULT '[]',
+                allowed_cidrs TEXT NOT NULL DEFAULT '[]',
+                allowed_repos TEXT NOT NULL DEFAULT '[]',
+                excluded_targets TEXT NOT NULL DEFAULT '[]',
+                safe_mode INTEGER NOT NULL DEFAULT 1,
+                max_requests_per_min INTEGER NOT NULL DEFAULT 30,
+                window_start_utc TEXT DEFAULT '',
+                window_end_utc TEXT DEFAULT '',
+                created_by TEXT DEFAULT 'admin',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS roe_audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                engagement_id INTEGER DEFAULT 0,
+                actor TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target TEXT NOT NULL,
+                target_type TEXT NOT NULL,
+                allowed INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL
             )
         """)
 
@@ -639,3 +675,171 @@ def update_pending_action_status(
             """,
             (status[:30], decided_by[:80], execution_output[:2000], now, action_id),
         )
+
+
+# --- Red Team Engagements & Rules-of-Engagement (RoE) Audit Helpers ---
+
+def _decode_engagement_row(row: sqlite3.Row) -> Dict[str, Any]:
+    data = dict(row)
+    for col in ("allowed_domains", "allowed_cidrs", "allowed_repos", "excluded_targets"):
+        raw = data.get(col) or "[]"
+        try:
+            parsed = json.loads(raw)
+            data[col] = parsed if isinstance(parsed, list) else []
+        except (TypeError, ValueError):
+            data[col] = []
+    data["active"] = bool(data.get("active"))
+    data["safe_mode"] = bool(data.get("safe_mode"))
+    return data
+
+
+def create_engagement(
+    name: str,
+    description: str = "",
+    allowed_domains: Optional[List[str]] = None,
+    allowed_cidrs: Optional[List[str]] = None,
+    allowed_repos: Optional[List[str]] = None,
+    excluded_targets: Optional[List[str]] = None,
+    safe_mode: bool = True,
+    max_requests_per_min: int = 30,
+    window_start_utc: str = "",
+    window_end_utc: str = "",
+    created_by: str = "admin",
+    activate: bool = True,
+) -> Dict[str, Any]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean_name = (name or "").strip()[:120]
+    if not clean_name:
+        raise ValueError("Engagement name cannot be empty.")
+    rpm = max(1, min(int(max_requests_per_min), 600))
+
+    with _db_conn(row_factory=True) as conn:
+        if activate:
+            conn.execute("UPDATE redteam_engagements SET active = 0")
+        cursor = conn.execute(
+            """
+            INSERT INTO redteam_engagements (
+                name, description, active, allowed_domains, allowed_cidrs,
+                allowed_repos, excluded_targets, safe_mode, max_requests_per_min,
+                window_start_utc, window_end_utc, created_by, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                clean_name,
+                (description or "").strip()[:500],
+                1 if activate else 0,
+                json.dumps(list(allowed_domains or [])),
+                json.dumps(list(allowed_cidrs or [])),
+                json.dumps(list(allowed_repos or [])),
+                json.dumps(list(excluded_targets or [])),
+                1 if safe_mode else 0,
+                rpm,
+                (window_start_utc or "").strip()[:40],
+                (window_end_utc or "").strip()[:40],
+                (created_by or "admin")[:80],
+                now,
+                now,
+            ),
+        )
+        eng_id = int(cursor.lastrowid)
+        row = conn.execute("SELECT * FROM redteam_engagements WHERE id = ?", (eng_id,)).fetchone()
+        return _decode_engagement_row(row)
+
+
+def list_engagements(limit: int = 50) -> List[Dict[str, Any]]:
+    with _db_conn(row_factory=True) as conn:
+        rows = conn.execute(
+            "SELECT * FROM redteam_engagements ORDER BY active DESC, id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [_decode_engagement_row(r) for r in rows]
+
+
+def get_engagement_by_id(engagement_id: int) -> Optional[Dict[str, Any]]:
+    with _db_conn(row_factory=True) as conn:
+        row = conn.execute(
+            "SELECT * FROM redteam_engagements WHERE id = ?",
+            (engagement_id,),
+        ).fetchone()
+        return _decode_engagement_row(row) if row else None
+
+
+def get_active_engagement() -> Optional[Dict[str, Any]]:
+    with _db_conn(row_factory=True) as conn:
+        row = conn.execute(
+            "SELECT * FROM redteam_engagements WHERE active = 1 ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return _decode_engagement_row(row) if row else None
+
+
+def activate_engagement(engagement_id: int) -> Optional[Dict[str, Any]]:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _db_conn(row_factory=True) as conn:
+        existing = conn.execute(
+            "SELECT id FROM redteam_engagements WHERE id = ?",
+            (engagement_id,),
+        ).fetchone()
+        if not existing:
+            return None
+        conn.execute("UPDATE redteam_engagements SET active = 0")
+        conn.execute(
+            "UPDATE redteam_engagements SET active = 1, updated_at = ? WHERE id = ?",
+            (now, engagement_id),
+        )
+        row = conn.execute(
+            "SELECT * FROM redteam_engagements WHERE id = ?",
+            (engagement_id,),
+        ).fetchone()
+        return _decode_engagement_row(row)
+
+
+def log_roe_decision(
+    engagement_id: int,
+    actor: str,
+    action: str,
+    target: str,
+    target_type: str,
+    allowed: bool,
+    reason: str,
+) -> None:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO roe_audit_log (
+                engagement_id, actor, action, target, target_type, allowed, reason, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(engagement_id or 0),
+                (actor or "system")[:80],
+                (action or "recon")[:60],
+                (target or "")[:240],
+                (target_type or "auto")[:20],
+                1 if allowed else 0,
+                (reason or "")[:80],
+                now,
+            ),
+        )
+
+
+def get_recent_roe_logs(limit: int = 50, engagement_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    with _db_conn(row_factory=True) as conn:
+        if engagement_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM roe_audit_log WHERE engagement_id = ? ORDER BY id DESC LIMIT ?",
+                (engagement_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM roe_audit_log ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        results = []
+        for r in rows:
+            item = dict(r)
+            item["allowed"] = bool(item.get("allowed"))
+            results.append(item)
+        return results

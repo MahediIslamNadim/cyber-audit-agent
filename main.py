@@ -19,6 +19,11 @@ from database import (
     get_pending_actions,
     log_auth_event,
     update_user_password,
+    create_engagement,
+    list_engagements,
+    get_active_engagement,
+    activate_engagement,
+    get_recent_roe_logs,
 )
 from auth import (
     COOKIE_NAME,
@@ -50,6 +55,7 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from scope_guard import scope_guard, validate_cidr_or_ip, validate_domain_pattern
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -97,6 +103,28 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+class CreateEngagementPayload(BaseModel):
+    name: str
+    description: str = ""
+    allowed_domains: List[str] = []
+    allowed_cidrs: List[str] = []
+    allowed_repos: List[str] = []
+    excluded_targets: List[str] = []
+    safe_mode: bool = True
+    max_requests_per_min: int = 30
+    window_start_utc: str = ""
+    window_end_utc: str = ""
+    activate: bool = True
+
+
+class ScopeCheckPayload(BaseModel):
+    target: str
+    target_type: str = "auto"
+    action: str = "recon"
+    destructive: bool = False
+    engagement_id: Optional[int] = None
+    consume_rate_limit: bool = False
 
 
 @asynccontextmanager
@@ -326,7 +354,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +403,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,12 +498,116 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
     log_auth_event(user["username"], f"issue:{issue_id}:generate_patch", get_client_ip(request), "ok")
     return res
+
+
+
+
+# --- Red Team Scope & Rules-of-Engagement (RoE) Endpoints (RT-1) ---
+
+@app.get("/api/redteam/engagements")
+async def api_list_engagements(user: dict = Depends(require_auth)):
+    return {
+        "active_engagement": get_active_engagement(),
+        "engagements": list_engagements(limit=50),
+    }
+
+
+@app.post("/api/redteam/engagements")
+async def api_create_engagement(
+    payload: CreateEngagementPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        clean_domains = [validate_domain_pattern(d) for d in payload.allowed_domains if d.strip()]
+        clean_cidrs = [validate_cidr_or_ip(c) for c in payload.allowed_cidrs if c.strip()]
+        clean_repos = [r.strip() for r in payload.allowed_repos if r.strip()]
+        clean_excluded = [e.strip() for e in payload.excluded_targets if e.strip()]
+        engagement = create_engagement(
+            name=payload.name,
+            description=payload.description,
+            allowed_domains=clean_domains,
+            allowed_cidrs=clean_cidrs,
+            allowed_repos=clean_repos,
+            excluded_targets=clean_excluded,
+            safe_mode=payload.safe_mode,
+            max_requests_per_min=payload.max_requests_per_min,
+            window_start_utc=payload.window_start_utc,
+            window_end_utc=payload.window_end_utc,
+            created_by=user["username"],
+            activate=payload.activate,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    log_auth_event(
+        user["username"],
+        f"redteam:engagement:create({engagement['id']})",
+        get_client_ip(request),
+        "ok",
+    )
+    event_bus.emit(
+        event_type="engagement_updated",
+        source="ScopeGuard",
+        message=f"User '{user['username']}' created Red Team engagement '{engagement['name']}' (safe_mode={engagement['safe_mode']}).",
+        level="system",
+    )
+    return {"ok": True, "engagement": engagement}
+
+
+@app.post("/api/redteam/engagements/{engagement_id}/activate")
+async def api_activate_engagement(
+    engagement_id: int,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    engagement = activate_engagement(engagement_id)
+    if not engagement:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Engagement #{engagement_id} not found.",
+        )
+    scope_guard.reset_rate_limits()
+    log_auth_event(
+        user["username"],
+        f"redteam:engagement:activate({engagement_id})",
+        get_client_ip(request),
+        "ok",
+    )
+    return {"ok": True, "engagement": engagement}
+
+
+@app.post("/api/redteam/scope/check")
+async def api_check_scope(
+    payload: ScopeCheckPayload,
+    user: dict = Depends(require_auth),
+):
+    decision = scope_guard.check_target(
+        target=payload.target,
+        target_type=payload.target_type,
+        action=payload.action,
+        destructive=payload.destructive,
+        engagement_id=payload.engagement_id,
+        consume_rate_limit=payload.consume_rate_limit,
+        actor=user["username"],
+    )
+    return {"ok": True, "decision": decision.to_dict()}
+
+
+@app.get("/api/redteam/roe-logs")
+async def api_roe_logs(
+    engagement_id: Optional[int] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    safe_limit = max(1, min(int(limit), 200))
+    return {"logs": get_recent_roe_logs(limit=safe_limit, engagement_id=engagement_id)}
 
 
 # --- Protected YAML Rule Engine Endpoints (Phase 4) ---
@@ -511,7 +643,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -623,6 +755,7 @@ async def get_status(user: dict = Depends(require_auth)):
         "agents": orchestrator.agent_statuses,
         "llm": llm_router.get_status(),
         "daily": daily_scheduler.get_status(),
+        "active_engagement": get_active_engagement(),
         "issues": get_bug_issues(limit=40),
         "issue_counts": get_bug_issue_counts(),
         "patterns": patterns,
