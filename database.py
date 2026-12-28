@@ -1,10 +1,21 @@
 import hashlib
+import os
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
 DB_NAME = "audit_reports.db"
+
+VALID_EPISODIC_MEMORY_TYPES = (
+    "false_positive",
+    "approved_patch",
+    "resolved_fix",
+    "recurring_risk",
+    "audit_lesson",
+)
 
 
 @contextmanager
@@ -80,6 +91,28 @@ def init_db() -> None:
                 first_seen_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL
             )
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS episodic_memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_key TEXT NOT NULL,
+                memory_type TEXT NOT NULL,
+                fingerprint TEXT UNIQUE NOT NULL,
+                category TEXT NOT NULL DEFAULT 'General',
+                file_path TEXT DEFAULT '',
+                summary TEXT NOT NULL,
+                resolution_note TEXT DEFAULT '',
+                confidence REAL DEFAULT 0.8,
+                hits INTEGER DEFAULT 1,
+                last_cycle INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_episodic_project_type
+            ON episodic_memories (project_key, memory_type, updated_at)
         """)
 
         cursor.execute("""
@@ -399,6 +432,180 @@ def get_false_positive_summaries(limit: int = 20) -> List[Dict]:
             (limit,),
         )
         return [dict(row) for row in cursor.fetchall()]
+
+
+def get_resolved_patched_issues(limit: int = 20) -> List[Dict]:
+    """Returns resolved issues or issues with generated/approved patch diffs for episodic memory distillation."""
+    with _db_conn(row_factory=True) as conn:
+        cursor = conn.execute(
+            """
+            SELECT id, title, category, severity, file_path, line_number,
+                   remediation, status, patch_diff, updated_by, last_seen_at
+            FROM bug_issues
+            WHERE status = 'resolved' OR TRIM(COALESCE(patch_diff, '')) != ''
+            ORDER BY last_seen_at DESC, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+
+# --- Context-Aware Episodic Memory Helpers ---
+
+def normalize_project_key(target_dir: Optional[str] = None) -> str:
+    """Derives a stable, normalized project identifier from TARGET_AUDIT_DIR or an explicit key."""
+    raw = (target_dir or os.getenv("TARGET_AUDIT_DIR") or "default").strip()
+    if not raw:
+        return "default"
+    try:
+        name = Path(raw).name or raw
+    except Exception:
+        name = raw
+    slug = re.sub(r"[^a-z0-9._-]+", "_", name.lower()).strip("_")
+    return (slug or "default")[:80]
+
+
+def compute_episodic_fingerprint(project_key: str, memory_type: str, file_path: str, summary: str) -> str:
+    norm_proj = normalize_project_key(project_key)
+    norm_type = (memory_type or "audit_lesson").strip().lower()
+    norm_file = (file_path or "").strip().lower().replace("\\", "/")
+    norm_summary = " ".join((summary or "").strip().lower().split())[:240]
+    raw = f"{norm_proj}|{norm_type}|{norm_file}|{norm_summary}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def upsert_episodic_memory(
+    project_key: str,
+    memory_type: str,
+    summary: str,
+    category: str = "General",
+    file_path: str = "",
+    resolution_note: str = "",
+    confidence: float = 0.8,
+    cycle_num: int = 0,
+) -> Dict[str, Any]:
+    """Inserts or reinforces a project-scoped episodic memory entry."""
+    clean_summary = (summary or "").strip()[:500]
+    if not clean_summary:
+        raise ValueError("Episodic memory summary must not be empty.")
+
+    clean_type = (memory_type or "audit_lesson").strip().lower()
+    if clean_type not in VALID_EPISODIC_MEMORY_TYPES:
+        clean_type = "audit_lesson"
+
+    clean_proj = normalize_project_key(project_key)
+    clean_cat = (category or "General").strip()[:60]
+    clean_file = (file_path or "").strip().replace("\\", "/")[:200]
+    clean_note = (resolution_note or "").strip()[:800]
+    clean_conf = round(max(0.1, min(1.0, float(confidence))), 3)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    fp = compute_episodic_fingerprint(clean_proj, clean_type, clean_file, clean_summary)
+
+    with _db_conn() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT id, hits, confidence, resolution_note FROM episodic_memories WHERE fingerprint = ?",
+            (fp,),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            mem_id, hits, old_conf, old_note = existing
+            new_hits = int(hits) + 1
+            boosted_conf = round(min(1.0, max(float(old_conf), clean_conf) + 0.05), 3)
+            final_note = clean_note or old_note or ""
+            cursor.execute(
+                """
+                UPDATE episodic_memories
+                SET category = ?,
+                    resolution_note = ?,
+                    confidence = ?,
+                    hits = ?,
+                    last_cycle = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (clean_cat, final_note[:800], boosted_conf, new_hits, int(cycle_num or 0), now, mem_id),
+            )
+            return {
+                "id": int(mem_id),
+                "fingerprint": fp,
+                "is_new": False,
+                "hits": new_hits,
+                "confidence": boosted_conf,
+            }
+
+        cursor.execute(
+            """
+            INSERT INTO episodic_memories (
+                project_key, memory_type, fingerprint, category, file_path,
+                summary, resolution_note, confidence, hits, last_cycle,
+                created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+            """,
+            (
+                clean_proj,
+                clean_type,
+                fp,
+                clean_cat,
+                clean_file,
+                clean_summary,
+                clean_note,
+                clean_conf,
+                int(cycle_num or 0),
+                now,
+                now,
+            ),
+        )
+        return {
+            "id": int(cursor.lastrowid),
+            "fingerprint": fp,
+            "is_new": True,
+            "hits": 1,
+            "confidence": clean_conf,
+        }
+
+
+def get_episodic_memories(
+    project_key: Optional[str] = None,
+    memory_types: Optional[List[str]] = None,
+    limit: int = 20,
+) -> List[Dict[str, Any]]:
+    """Retrieves project-scoped episodic memories ranked by confidence, reinforcement hits, and recency."""
+    safe_limit = max(1, int(limit))
+    allowed_types = (
+        {t.strip().lower() for t in memory_types if t.strip().lower() in VALID_EPISODIC_MEMORY_TYPES}
+        if memory_types
+        else set()
+    )
+    fetch_limit = safe_limit * 5 if allowed_types else safe_limit
+
+    with _db_conn(row_factory=True) as conn:
+        if project_key:
+            cursor = conn.execute(
+                """
+                SELECT * FROM episodic_memories
+                WHERE project_key = ?
+                ORDER BY confidence DESC, hits DESC, updated_at DESC, id DESC
+                LIMIT ?
+                """,
+                (normalize_project_key(project_key), fetch_limit),
+            )
+        else:
+            cursor = conn.execute(
+                """
+                SELECT * FROM episodic_memories
+                ORDER BY confidence DESC, hits DESC, updated_at DESC, id DESC
+                LIMIT ?
+                """,
+                (fetch_limit,),
+            )
+        rows = [dict(row) for row in cursor.fetchall()]
+
+    if allowed_types:
+        rows = [r for r in rows if r.get("memory_type") in allowed_types]
+    return rows[:safe_limit]
 
 
 # --- Learned Patterns Helpers ---
