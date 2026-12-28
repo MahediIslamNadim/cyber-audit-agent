@@ -50,6 +50,7 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from agents.validation_chaining_agent import validation_chaining_agent
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -97,6 +98,27 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+
+class ControlValidationPayload(BaseModel):
+    target: str
+    check_type: str = "missing_security_headers"
+    allowed_targets: Optional[List[str]] = None
+    excluded_targets: Optional[List[str]] = None
+    diagnostic_path: str = "/.env"
+
+
+class AttackPathFindingItem(BaseModel):
+    title: str
+    description: str = ""
+    category: str = ""
+    severity: str = "MEDIUM"
+    cwe: str = ""
+    confirmed: bool = False
+
+
+class AttackPathAnalysisPayload(BaseModel):
+    findings: Optional[List[AttackPathFindingItem]] = None
 
 
 @asynccontextmanager
@@ -326,7 +348,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +397,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +492,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +533,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +658,58 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Red Team Control Verification & Attack Path Chaining (RT-4) ---
+
+@app.post("/api/redteam/validate")
+async def validate_redteam_controls(
+    payload: ControlValidationPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        result = await asyncio.to_thread(
+            validation_chaining_agent.run_validation,
+            payload.target,
+            payload.check_type,
+            allowed_targets=payload.allowed_targets,
+            excluded_targets=payload.excluded_targets,
+            diagnostic_path=payload.diagnostic_path,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_auth_event(
+        user["username"],
+        f"redteam_validate:{payload.check_type}",
+        get_client_ip(request),
+        f"target={payload.target} status={result['status']}",
+    )
+    if result["status"] == "BLOCKED":
+        raise HTTPException(status_code=403, detail=result["summary"])
+    return result
+
+
+@app.post("/api/redteam/attack-paths")
+async def analyze_redteam_attack_paths(
+    payload: AttackPathAnalysisPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    if payload.findings:
+        items = [item.model_dump() for item in payload.findings]
+    else:
+        items = get_bug_issues(limit=100)
+
+    report = validation_chaining_agent.analyze_attack_paths(items)
+    log_auth_event(
+        user["username"],
+        "redteam_attack_paths",
+        get_client_ip(request),
+        f"analyzed={report['total_findings_analyzed']} chains={report['attack_paths_found']}",
+    )
+    return report
 
 
 # --- Protected WebSocket Live Stream ---
