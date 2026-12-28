@@ -168,9 +168,13 @@ def test_hitl_guardrails_block_unsafe_targets():
     ok_private, _ = _validate_action("block_ip", "192.168.1.10")
     assert ok_private is False
 
-    ok_public, norm = _validate_action("block_ip", "198.51.100.77")
+    # RFC 5737 TEST-NET-2 is treated as non-global/private by Python 3.11+ ipaddress
+    ok_doc_net, _ = _validate_action("block_ip", "198.51.100.77")
+    assert ok_doc_net is False
+
+    ok_public, norm = _validate_action("block_ip", "93.184.216.34")
     assert ok_public is True
-    assert norm == "198.51.100.77"
+    assert norm == "93.184.216.34"
 
     ok_sys_pid, _ = _validate_action("kill_process", "1")
     assert ok_sys_pid is False

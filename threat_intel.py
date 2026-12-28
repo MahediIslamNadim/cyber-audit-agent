@@ -90,7 +90,7 @@ def check_dependency_cves() -> Dict[str, Any]:
         return {"error": f"OSV.dev query failed: {exc}"}
 
     findings: List[Dict[str, Any]] = []
-    for (eco, name, ver), res in zip(unique_deps, results):
+    for (eco, name, ver), res in zip(unique_deps, results, strict=False):
         vulns = res.get("vulns") or []
         for v in vulns[:5]:
             findings.append(
