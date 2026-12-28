@@ -3,324 +3,1253 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cybersecurity Multi-Agent Audit Platform</title>
+  <title>Cyber Audit Agent — Autonomous SOC Command Center</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --card: #121933;
-      --terminal: #070b16;
-      --border: #243055;
-      --text: #e6ecff;
-      --muted: #93a3c7;
+      --bg: #060913;
+      --sidebar: #0a0f1e;
+      --surface: #0e1628;
+      --card: #111b2e;
+      --card-hover: #162238;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --blue: #3b82f6;
       --green: #22c55e;
       --yellow: #f59e0b;
       --red: #ef4444;
-      --blue: #3b82f6;
       --purple: #a855f7;
-      --cyan: #06b6d4;
+      --terminal-bg: #050811;
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sidebar-w: 248px;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 24px; max-width: 1240px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 20px; }
-    h1 { font-size: 1.5rem; }
-    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
-    .header-badges { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    .badge { padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 0.8rem; text-transform: uppercase; }
-    .state-running { background: rgba(34, 197, 94, 0.2); color: var(--green); border: 1px solid var(--green); }
-    .state-paused { background: rgba(245, 158, 11, 0.2); color: var(--yellow); border: 1px solid var(--yellow); }
-    .state-stopped, .state-stopping { background: rgba(239, 68, 68, 0.2); color: var(--red); border: 1px solid var(--red); }
-    .ws-connected { background: rgba(6, 182, 212, 0.18); color: #22d3ee; border: 1px solid var(--cyan); }
-    .ws-disconnected { background: rgba(147, 163, 199, 0.18); color: var(--muted); border: 1px solid var(--border); }
-    .user-pill { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); padding: 6px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
-    .controls { display: flex; gap: 10px; margin-bottom: 18px; flex-wrap: wrap; align-items: center; }
-    button, a.btn-link { padding: 10px 16px; border: none; border-radius: 8px; font-weight: 600; cursor: pointer; color: #fff; font-size: 0.88rem; text-decoration: none; transition: opacity 0.2s; }
-    button:hover, a.btn-link:hover { opacity: 0.88; }
-    .btn-sm { padding: 6px 12px; font-size: 0.8rem; background: #1e294b; border: 1px solid var(--border); }
-    .btn-tab-active { background: var(--blue); border-color: var(--blue); }
-    .btn-setup { padding: 6px 14px; font-size: 0.82rem; background: #1e294b; border: 1px solid var(--blue); color: #93c5fd; }
-    .btn-start { background: var(--green); }
-    .btn-pause { background: var(--yellow); color: #111; }
-    .btn-stop { background: var(--red); }
-    .btn-blue { background: var(--blue); }
-    .btn-purple { background: var(--purple); }
-    .btn-tg { background: #0284c7; }
-    .btn-approve { padding: 6px 14px; font-size: 0.82rem; background: var(--green); }
-    .btn-reject { padding: 6px 14px; font-size: 0.82rem; background: var(--red); }
-    .btn-logout { padding: 6px 14px; font-size: 0.8rem; background: rgba(239, 68, 68, 0.18); border: 1px solid var(--red); color: #fca5a5; }
-    .setup-banner { display: none; background: rgba(245, 158, 11, 0.15); border: 1px solid var(--yellow); color: #fde68a; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 0.9rem; }
-    .activity-bar { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 18px; font-size: 0.9rem; color: #cbd5e1; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
-    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 20px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
-    .label { color: var(--muted); font-size: 0.82rem; margin-bottom: 6px; }
-    .value { font-size: 1.3rem; font-weight: 700; }
-    .mini { color: var(--muted); font-size: 0.78rem; margin-top: 6px; }
-    .agent-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .agent-title { font-weight: 700; font-size: 0.9rem; }
-    .pill { padding: 3px 9px; border-radius: 999px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; }
-    .pill-idle { background: rgba(147, 163, 199, 0.2); color: #cbd5e1; }
-    .pill-running { background: rgba(59, 130, 246, 0.25); color: #60a5fa; }
-    .pill-done, .pill-executed, .pill-resolved { background: rgba(34, 197, 94, 0.22); color: #4ade80; }
-    .pill-pending, .pill-open { background: rgba(245, 158, 11, 0.25); color: #fbbf24; }
-    .pill-false_positive { background: rgba(147, 163, 199, 0.22); color: #94a3b8; }
-    .pill-rejected, .pill-error, .pill-failed { background: rgba(239, 68, 68, 0.25); color: #f87171; }
-    .error-box { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px; border-radius: 8px; margin-bottom: 16px; display: none; font-size: 0.9rem; }
-    .toast-box { background: rgba(34, 197, 94, 0.15); border: 1px solid var(--green); color: #86efac; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; display: none; font-size: 0.88rem; }
-    .terminal-wrap { background: var(--terminal); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-bottom: 24px; }
-    .terminal-header { background: #10172d; border-bottom: 1px solid var(--border); padding: 10px 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-    .terminal-body { height: 230px; overflow-y: auto; padding: 12px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.83rem; line-height: 1.55; }
-    .log-line { margin-bottom: 5px; display: flex; gap: 8px; align-items: baseline; }
-    .log-ts { color: #64748b; flex-shrink: 0; }
-    .log-src { font-weight: 700; flex-shrink: 0; }
-    .lvl-system .log-src { color: #38bdf8; }
-    .lvl-agent .log-src { color: #60a5fa; }
-    .lvl-tool .log-src { color: #c084fc; }
-    .lvl-pattern .log-src { color: #f472b6; }
-    .lvl-success .log-src { color: #4ade80; }
-    .lvl-warn .log-src { color: #fbbf24; }
-    .lvl-error .log-src { color: #f87171; }
-    .lvl-info .log-src { color: #94a3b8; }
-    .log-msg { color: #dbeafe; word-break: break-word; }
-    .copilot-box { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 24px; }
-    .copilot-messages { max-height: 240px; overflow-y: auto; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
-    .chat-msg { padding: 10px 12px; border-radius: 8px; font-size: 0.88rem; line-height: 1.5; white-space: pre-wrap; }
-    .chat-user { background: rgba(59, 130, 246, 0.2); border: 1px solid rgba(59, 130, 246, 0.4); align-self: flex-end; max-width: 85%; }
-    .chat-ai { background: #090e1d; border: 1px solid var(--border); align-self: flex-start; max-width: 95%; color: #dbeafe; }
-    .copilot-form { display: flex; gap: 8px; }
-    .finding, .pattern-card, .action-card, .issue-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
-    .action-card-pending { border-color: var(--yellow); background: rgba(245, 158, 11, 0.06); }
-    .issue-fp { opacity: 0.65; border-style: dashed; }
-    .finding-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px; }
-    .tools-row { margin-bottom: 10px; display: flex; gap: 6px; flex-wrap: wrap; }
-    .tool-pill { background: rgba(168, 85, 247, 0.18); color: #d8b4fe; border: 1px solid rgba(168, 85, 247, 0.4); padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; }
-    .sev { padding: 3px 10px; border-radius: 6px; font-size: 0.78rem; font-weight: 700; }
-    .sev-HIGH { background: rgba(239, 68, 68, 0.25); color: #f87171; }
-    .sev-MEDIUM { background: rgba(245, 158, 11, 0.25); color: #fbbf24; }
-    .sev-LOW { background: rgba(59, 130, 246, 0.25); color: #60a5fa; }
-    .sev-INFO { background: rgba(147, 163, 199, 0.2); color: #cbd5e1; }
-    code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 4px; font-size: 0.82rem; color: #93c5fd; }
-    pre { white-space: pre-wrap; word-wrap: break-word; font-size: 0.9rem; line-height: 1.55; color: #d8e1f8; }
-    .diff-box {
-      background: #070b16;
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.22); border-radius: 999px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.38); }
+
+    /* Shell Layout */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    .sidebar {
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: var(--sidebar-w);
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 50;
+      transition: transform 0.22s ease;
+    }
+
+    .sidebar-brand {
+      padding: 18px 18px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+
+    .brand-shield {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(99, 102, 241, 0.28));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 0.96rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-top: 2px;
+    }
+
+    .sidebar-nav {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-group-label {
+      font-size: 0.67rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #64748b;
+      padding: 10px 10px 6px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      color: var(--text-secondary);
+      text-decoration: none;
+      font-size: 0.83rem;
+      font-weight: 500;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .nav-item:hover {
+      background: rgba(56, 189, 248, 0.1);
+      color: var(--text);
+    }
+
+    .nav-item-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .nav-pill {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.14);
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .nav-pill-warn {
+      background: rgba(245, 158, 11, 0.2);
+      color: #fcd34d;
+    }
+
+    .sidebar-footer {
+      padding: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .sidebar-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      z-index: 45;
+      backdrop-filter: blur(2px);
+    }
+
+    .main-area {
+      flex: 1;
+      margin-left: var(--sidebar-w);
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Sticky Command Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 35;
+      background: rgba(6, 9, 19, 0.88);
+      backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .menu-toggle {
+      display: none;
+      background: var(--card);
       border: 1px solid var(--border);
+      color: var(--text);
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      cursor: pointer;
+    }
+
+    .page-heading {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      margin: 0;
+    }
+
+    .status-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+    }
+
+    .badge-user { color: #e2e8f0; border-color: rgba(148, 163, 184, 0.25); }
+    .badge-llm { color: #d8b4fe; border-color: rgba(168, 85, 247, 0.38); background: rgba(168, 85, 247, 0.12); max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .ws-connected { color: #86efac; border-color: rgba(34, 197, 94, 0.4); background: rgba(34, 197, 94, 0.12); }
+    .ws-disconnected { color: #fca5a5; border-color: rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.12); }
+
+    .state-running { color: #86efac; border-color: rgba(34, 197, 94, 0.45); background: rgba(34, 197, 94, 0.15); }
+    .state-paused { color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); background: rgba(245, 158, 11, 0.15); }
+    .state-stopped { color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); background: rgba(239, 68, 68, 0.15); }
+    .state-error { color: #fca5a5; border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.2); }
+
+    .state-running::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 1.8s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .content {
+      padding: 20px 24px 56px;
+      max-width: 1440px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    /* Floating Toast */
+    .toast {
+      display: none;
+      position: fixed;
+      top: 72px;
+      right: 24px;
+      z-index: 90;
+      max-width: 440px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--green);
+      background: rgba(15, 23, 42, 0.96);
+      color: #86efac;
+      font-size: 0.85rem;
+      font-weight: 500;
+      line-height: 1.45;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+    }
+
+    /* Banners */
+    .setup-banner {
+      display: none;
+      margin-bottom: 16px;
+      padding: 14px 18px;
+      border-radius: 12px;
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #fde68a;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 0.88rem;
+    }
+
+    .error-box {
+      display: none;
+      margin-bottom: 16px;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: rgba(239, 68, 68, 0.13);
+      border: 1px solid rgba(239, 68, 68, 0.42);
+      color: #fca5a5;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+    }
+
+    /* Command Control Bar */
+    .control-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 16px;
+      margin-bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button, .btn-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      border-radius: 9px;
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 8px 13px;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    }
+
+    button:hover:not(:disabled), .btn-link:hover {
+      background: var(--card-hover);
+      border-color: var(--border-strong);
+    }
+
+    button:active:not(:disabled), .btn-link:active { transform: translateY(1px); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-start { background: rgba(34, 197, 94, 0.16); border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
+    .btn-start:hover:not(:disabled) { background: rgba(34, 197, 94, 0.26); }
+
+    .btn-pause { background: rgba(245, 158, 11, 0.15); border-color: rgba(245, 158, 11, 0.42); color: #fcd34d; }
+    .btn-pause:hover:not(:disabled) { background: rgba(245, 158, 11, 0.25); }
+
+    .btn-stop { background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.42); color: #fca5a5; }
+    .btn-stop:hover:not(:disabled) { background: rgba(239, 68, 68, 0.25); }
+
+    .btn-blue { background: rgba(59, 130, 246, 0.16); border-color: rgba(59, 130, 246, 0.42); color: #93c5fd; }
+    .btn-blue:hover:not(:disabled) { background: rgba(59, 130, 246, 0.26); }
+
+    .btn-purple { background: rgba(168, 85, 247, 0.16); border-color: rgba(168, 85, 247, 0.42); color: #d8b4fe; }
+    .btn-purple:hover:not(:disabled) { background: rgba(168, 85, 247, 0.26); }
+
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 0.76rem;
+      border-radius: 7px;
+    }
+
+    .btn-tab-active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.5);
+      color: #7dd3fc;
+    }
+
+    .btn-approve { background: rgba(34, 197, 94, 0.2); border-color: rgba(34, 197, 94, 0.5); color: #86efac; }
+    .btn-approve:hover { background: rgba(34, 197, 94, 0.3); }
+
+    .btn-reject { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+    .btn-reject:hover { background: rgba(239, 68, 68, 0.26); }
+
+    .tg-pill {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--muted);
+      background: rgba(148, 163, 184, 0.08);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      border-radius: 999px;
+    }
+
+    /* Telemetry Strip */
+    .telemetry-strip {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: rgba(17, 27, 46, 0.65);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+      font-size: 0.83rem;
+    }
+
+    .telemetry-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+    }
+
+    .telemetry-item strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .kpi-card::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: var(--kpi-accent, var(--accent));
+      opacity: 0.85;
+    }
+
+    .kpi-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .kpi-value {
+      font-size: 1.45rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+
+    /* Section Headers */
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin: 26px 0 12px;
+      scroll-margin-top: 78px;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    /* Command Deck: Copilot + Terminal */
+    .command-deck {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 410px;
+      scroll-margin-top: 78px;
+    }
+
+    .panel-head {
+      padding: 12px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-size: 0.88rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* Copilot */
+    .copilot-chips {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 10px 14px 0;
+    }
+
+    .chip-btn {
+      font-size: 0.72rem;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.24);
+      color: #7dd3fc;
+    }
+
+    .chip-btn:hover { background: rgba(56, 189, 248, 0.18); }
+
+    .chat-box {
+      flex: 1;
+      padding: 14px;
+      overflow-y: auto;
+      max-height: 280px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .chat-msg {
+      padding: 10px 13px;
+      border-radius: 12px;
+      font-size: 0.84rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-width: 92%;
+    }
+
+    .chat-user {
+      align-self: flex-end;
+      background: rgba(59, 130, 246, 0.22);
+      border: 1px solid rgba(59, 130, 246, 0.4);
+      color: #eff6ff;
+    }
+
+    .chat-ai {
+      align-self: flex-start;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .chat-form {
+      display: flex;
+      gap: 8px;
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .chat-form input {
+      flex: 1;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #060913;
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+
+    .chat-form input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    /* Live Terminal */
+    .terminal-toolbar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 14px;
+      background: rgba(5, 8, 17, 0.75);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .terminal-search {
+      flex: 1;
+      min-width: 140px;
+      padding: 6px 10px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: #0b1120;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+    }
+
+    .terminal-search:focus { outline: none; border-color: var(--accent); }
+
+    .terminal-body {
+      flex: 1;
+      background: var(--terminal-bg);
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      line-height: 1.55;
+      overflow-y: auto;
+      max-height: 315px;
+    }
+
+    .log-line { margin-bottom: 3px; word-break: break-word; }
+    .log-ts { color: #64748b; margin-right: 6px; }
+    .log-src { color: var(--accent); font-weight: 600; margin-right: 6px; }
+    .lvl-info .log-msg { color: #cbd5e1; }
+    .lvl-success .log-msg { color: #86efac; }
+    .lvl-warning .log-msg, .lvl-warn .log-msg { color: #fcd34d; }
+    .lvl-error .log-msg { color: #fca5a5; }
+
+    /* Agents Grid */
+    .agents-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    .agent-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .agent-title {
+      font-weight: 700;
+      font-size: 0.9rem;
+      color: var(--text);
+    }
+
+    .mini {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Pills & Severity Badges */
+    .sev, .pill, .tool-pill {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.03em;
+    }
+
+    .sev-CRITICAL, .sev-HIGH { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.4); }
+    .sev-MEDIUM { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .sev-LOW { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.4); }
+    .sev-INFO, .sev-CLEAN { background: rgba(34, 197, 94, 0.14); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+
+    .pill-open, .pill-pending, .pill-running { background: rgba(245, 158, 11, 0.15); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+    .pill-resolved, .pill-approved, .pill-idle, .pill-completed { background: rgba(34, 197, 94, 0.14); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .pill-false_positive, .pill-rejected, .pill-disabled { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+    .pill-error, .pill-failed { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.38); }
+
+    .tool-pill {
+      background: rgba(56, 189, 248, 0.1);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      font-weight: 600;
+    }
+
+    /* Filter Bar for Issues */
+    .filter-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .filter-input, .filter-select {
+      padding: 6px 10px;
       border-radius: 8px;
-      padding: 10px 12px;
-      margin-top: 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      border: 1px solid var(--border);
+      background: #060913;
+      color: var(--text);
       font-size: 0.8rem;
+    }
+
+    .filter-input:focus, .filter-select:focus { outline: none; border-color: var(--accent); }
+
+    /* Issue, Action, Pattern, Finding Cards */
+    .issue-card, .action-card, .pattern-card, .finding {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+
+    .issue-card.sev-border-HIGH, .issue-card.sev-border-CRITICAL { border-left-color: var(--red); }
+    .issue-card.sev-border-MEDIUM { border-left-color: var(--yellow); }
+    .issue-card.sev-border-LOW { border-left-color: var(--blue); }
+    .issue-fp { opacity: 0.72; border-left-color: #64748b !important; }
+
+    .action-card-pending {
+      border-color: rgba(245, 158, 11, 0.45);
+      border-left-color: var(--yellow);
+      background: linear-gradient(90deg, rgba(245, 158, 11, 0.08), var(--card) 35%);
+    }
+
+    .finding-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .finding-header code {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      background: rgba(148, 163, 184, 0.12);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #e2e8f0;
+    }
+
+    .remediation-box {
+      padding: 9px 12px;
+      border-radius: 8px;
+      background: rgba(34, 197, 94, 0.08);
+      border: 1px solid rgba(34, 197, 94, 0.22);
+      font-size: 0.83rem;
+      color: #bbf7d0;
+      margin-bottom: 12px;
+      line-height: 1.45;
+    }
+
+    /* Diff Viewer */
+    .diff-box {
+      margin-top: 12px;
+      background: #050811;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 0;
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
       line-height: 1.5;
       overflow-x: auto;
     }
-    .diff-add { color: #4ade80; background: rgba(34, 197, 94, 0.1); display: block; }
-    .diff-del { color: #f87171; background: rgba(239, 68, 68, 0.1); display: block; }
-    .diff-hdr { color: #38bdf8; font-weight: 700; display: block; }
-    .diff-ctx { color: #cbd5e1; display: block; }
-    .section-header { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 12px; flex-wrap: wrap; gap: 10px; }
-    .section-title { font-size: 1.12rem; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
-    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-    th { color: var(--muted); font-weight: 600; }
-    .rule-form { display: none; margin-bottom: 16px; }
-    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-bottom: 10px; }
-    input, select, textarea {
-      width: 100%;
-      padding: 8px 10px;
-      border-radius: 7px;
-      border: 1px solid var(--border);
-      background: #090e1d;
-      color: var(--text);
-      font-size: 0.86rem;
+
+    .diff-hdr, .diff-add, .diff-del, .diff-ctx {
+      display: block;
+      padding: 1px 14px;
+      white-space: pre;
     }
-    textarea { min-height: 62px; font-family: ui-monospace, monospace; }
+
+    .diff-hdr { color: #7dd3fc; background: rgba(56, 189, 248, 0.09); font-weight: 600; }
+    .diff-add { color: #86efac; background: rgba(34, 197, 94, 0.14); }
+    .diff-del { color: #fca5a5; background: rgba(239, 68, 68, 0.14); }
+    .diff-ctx { color: #94a3b8; }
+
+    .tools-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #050811;
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+
+    /* Forms & Tables */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    #customRuleForm input,
+    #customRuleForm select,
+    #customRuleForm textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #060913;
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 0.84rem;
+    }
+
+    #customRuleForm textarea {
+      min-height: 82px;
+      font-family: var(--font-mono);
+    }
+
+    #customRuleForm input:focus,
+    #customRuleForm select:focus,
+    #customRuleForm textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.83rem;
+    }
+
+    th {
+      text-align: left;
+      padding: 10px 12px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      background: rgba(10, 15, 30, 0.55);
+    }
+
+    td {
+      padding: 10px 12px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.08);
+      color: var(--text-secondary);
+      vertical-align: middle;
+    }
+
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: rgba(56, 189, 248, 0.04); }
+
+    td code {
+      font-family: var(--font-mono);
+      font-size: 0.77rem;
+      color: #e2e8f0;
+      background: rgba(148, 163, 184, 0.12);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    @media (max-width: 1120px) {
+      .command-deck { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 920px) {
+      .sidebar { transform: translateX(-100%); }
+      .sidebar.open { transform: translateX(0); }
+      .sidebar-overlay.open { display: block; }
+      .main-area { margin-left: 0; }
+      .menu-toggle { display: inline-flex; }
+      .content { padding: 16px 14px 48px; }
+      .topbar { padding: 10px 14px; }
+    }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Cybersecurity Multi-Agent Audit Platform</h1>
-      <div class="sub">World-Class Autonomous SOC: Threat Intel (OSV/AbuseIPDB) + Copilot + Dedup/Auto-Patch + SARIF + Web Setup</div>
-    </div>
-    <div class="header-badges">
-      <a href="/setup" class="btn-link btn-setup">&#9881; Setup</a>
-      <span class="user-pill">User: <strong id="userBadge">{{ user.username }}</strong></span>
-      <span id="llmBadge" class="user-pill" style="border-color: var(--purple); color: #d8b4fe;">LLM: ...</span>
-      <span id="wsBadge" class="badge ws-disconnected">WS: CONNECTING</span>
-      <span id="stateBadge" class="badge state-stopped">STOPPED</span>
-      <button class="btn-logout" onclick="logout()">Logout</button>
-    </div>
-  </header>
+  <div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar(false)"></div>
 
-  <div id="setupBanner" class="setup-banner">
-    <span><strong>Setup Required:</strong> No LLM provider is configured yet. Open Web Setup to connect your <code>freellmapi</code> VPS, custom HTTP endpoint, or Gemini API.</span>
-    <a href="/setup" class="btn-link btn-blue" style="padding: 7px 14px; font-size: 0.84rem;">Open Setup &rarr;</a>
-  </div>
-
-  <div class="controls">
-    <button class="btn-start" onclick="sendAction('start')">Start / Resume</button>
-    <button class="btn-pause" onclick="sendAction('pause')">Pause</button>
-    <button class="btn-stop" onclick="sendAction('stop')">Stop</button>
-    <button class="btn-purple" onclick="testLLM()">Test LLM</button>
-    <button class="btn-tg" onclick="testTelegram()">Test Telegram</button>
-    <a href="/api/export/sarif" class="btn-link btn-sm" style="padding: 10px 14px;">Export SARIF</a>
-    <a href="/api/export/json" class="btn-link btn-sm" style="padding: 10px 14px;">Export JSON</a>
-    <span id="tgStatusPill" class="user-pill" style="margin-left: auto;">Telegram: Checking...</span>
-  </div>
-
-  <div id="toastBox" class="toast-box"></div>
-
-  <div class="activity-bar">
-    <div><strong>Orchestrator Activity:</strong> <span id="activityText">Idle</span></div>
-    <div><strong>Last Completed:</strong> <span id="lastRunText">Never</span></div>
-  </div>
-
-  <div id="errorBox" class="error-box"></div>
-
-  <!-- Human-in-the-Loop High-Risk Actions -->
-  <div class="section-header" style="margin-top: 0;">
-    <h2 class="section-title">Human-in-the-Loop High-Risk Actions (<span id="pendingActionsHeader">0</span> Pending)</h2>
-  </div>
-  <div id="actionsList"></div>
-
-  <!-- Interactive Security Copilot Chat -->
-  <div class="section-header" style="margin-top: 0;">
-    <h2 class="section-title">Interactive Security Copilot</h2>
-  </div>
-  <div class="copilot-box">
-    <div id="copilotMessages" class="copilot-messages">
-      <div class="chat-msg chat-ai">Ask me anything about your open vulnerabilities, CVEs, learned patterns, or Ubuntu VPS security posture.</div>
-    </div>
-    <form class="copilot-form" onsubmit="sendCopilotMessage(event)">
-      <input id="copilotInput" type="text" placeholder="e.g., Which open issue is most critical right now and how should I patch it?" required />
-      <button id="copilotSendBtn" type="submit" class="btn-blue" style="white-space: nowrap;">Ask Copilot</button>
-    </form>
-  </div>
-
-  <!-- Live WebSocket Terminal -->
-  <div class="terminal-wrap">
-    <div class="terminal-header">
-      <strong style="font-size: 0.92rem;">Live Agent &amp; Tool Execution Stream (Protected WebSocket)</strong>
-      <div style="display: flex; gap: 8px;">
-        <button class="btn-sm" id="scrollToggleBtn" onclick="toggleAutoScroll()">Auto-Scroll: ON</button>
-        <button class="btn-sm" onclick="clearTerminal()">Clear</button>
+  <div class="app-shell">
+    <!-- Enterprise Navigation Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="SOC Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-shield" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">Cyber Audit Agent</div>
+          <div class="brand-sub">Autonomous SOC</div>
+        </div>
       </div>
-    </div>
-    <div id="terminalBody" class="terminal-body"></div>
-  </div>
 
-  <div class="section-header" style="margin-top: 0;">
-    <h2 class="section-title" style="color: var(--muted);">Multi-Agent Pipeline</h2>
-  </div>
-  <div id="agentsGrid" class="grid-4"></div>
+      <nav class="sidebar-nav">
+        <div class="nav-group-label">Command</div>
+        <a class="nav-item" href="#sec-overview" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">Overview &amp; KPIs</span>
+        </a>
+        <a class="nav-item" href="#sec-actions" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">HITL Approvals</span>
+          <span class="nav-pill nav-pill-warn" id="navPendingBadge">0</span>
+        </a>
+        <a class="nav-item" href="#sec-copilot" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">SOC AI Copilot</span>
+        </a>
+        <a class="nav-item" href="#sec-terminal" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">Live Telemetry</span>
+        </a>
+        <a class="nav-item" href="#sec-agents" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">Sub-Agents</span>
+        </a>
 
-  <div class="grid-4">
-    <div class="card">
-      <div class="label">Open Issues (Deduped)</div>
-      <div id="openIssuesCount" class="value">0</div>
-      <div class="mini">FP: <span id="fpIssuesCount">0</span> &bull; Resolved: <span id="resolvedIssuesCount">0</span></div>
-    </div>
-    <div class="card">
-      <div class="label">Total Audit Cycles</div>
-      <div id="iterCount" class="value">0</div>
-      <div class="mini">State: <span id="stateText">stopped</span></div>
-    </div>
-    <div class="card">
-      <div class="label">Active YAML Rules</div>
-      <div id="rulesCount" class="value">0</div>
-    </div>
-    <div class="card">
-      <div class="label">Mastered Bug Patterns</div>
-      <div id="patternCount" class="value">0</div>
-    </div>
-  </div>
+        <div class="nav-group-label">Findings &amp; Rules</div>
+        <a class="nav-item" href="#sec-issues" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">Security Issues</span>
+          <span class="nav-pill" id="navOpenBadge">0</span>
+        </a>
+        <a class="nav-item" href="#sec-rules" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">YAML Rules</span>
+        </a>
+        <a class="nav-item" href="#sec-patterns" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">AI Bug Memory</span>
+        </a>
+        <a class="nav-item" href="#sec-reports" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">Cycle Reports</span>
+        </a>
+        <a class="nav-item" href="#sec-audit-log" onclick="toggleSidebar(false)">
+          <span class="nav-item-left">Access Audit Trail</span>
+        </a>
 
-  <!-- Deduplicated Findings & Auto-Patch Diff Section -->
-  <div class="section-header">
-    <h2 class="section-title">Deduplicated Findings &amp; Auto-Patch Diffs</h2>
-    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-      <button class="btn-sm btn-tab-active" id="tab-all" onclick="setIssueFilter('all')">All</button>
-      <button class="btn-sm" id="tab-open" onclick="setIssueFilter('open')">Open</button>
-      <button class="btn-sm" id="tab-false_positive" onclick="setIssueFilter('false_positive')">False Positive</button>
-      <button class="btn-sm" id="tab-resolved" onclick="setIssueFilter('resolved')">Resolved</button>
-    </div>
-  </div>
-  <div id="issuesList"></div>
+        <div class="nav-group-label">Compliance Exports</div>
+        <a class="nav-item" href="/api/export/sarif" target="_blank" rel="noopener">
+          <span class="nav-item-left">Export SARIF 2.1</span>
+        </a>
+        <a class="nav-item" href="/api/export/json" target="_blank" rel="noopener">
+          <span class="nav-item-left">Export JSON Report</span>
+        </a>
+      </nav>
 
-  <div class="section-header">
-    <h2 class="section-title">Custom YAML Security Rules (<span id="rulesHeaderCount">0</span>)</h2>
-    <div style="display: flex; gap: 8px;">
-      <button class="btn-sm" onclick="toggleRuleForm()">+ Add Custom Rule</button>
-      <button class="btn-sm" onclick="reloadRules()">Hot-Reload YAML</button>
-    </div>
-  </div>
-
-  <div id="ruleFormCard" class="card rule-form">
-    <div id="ruleFormMsg" class="mini" style="margin-bottom: 10px; color: #86efac;"></div>
-    <form id="customRuleForm" onsubmit="submitCustomRule(event)">
-      <div class="form-grid">
-        <input id="rId" placeholder="Rule ID (e.g. CUSTOM-NO-EXEC)" required />
-        <input id="rName" placeholder="Rule Name" required />
-        <input id="rCategory" placeholder="Category (e.g. OWASP-Injection)" value="Custom" />
-        <select id="rSeverity">
-          <option value="HIGH">HIGH</option>
-          <option value="MEDIUM" selected>MEDIUM</option>
-          <option value="LOW">LOW</option>
-          <option value="INFO">INFO</option>
-        </select>
-        <select id="rTarget">
-          <option value="code" selected>Target: Code Files</option>
-          <option value="log">Target: Server Logs</option>
-        </select>
-        <input id="rExts" placeholder="Extensions (e.g. .py,.js)" value=".py,.js,.php" />
+      <div class="sidebar-footer">
+        <a href="/setup" class="btn-link btn-blue" style="width: 100%;">Web Setup &amp; LLM Config</a>
+        <button type="button" class="btn-stop" style="width: 100%;" onclick="logout()">Sign Out ({{ user.username }})</button>
       </div>
-      <textarea id="rPatterns" placeholder="Regex pattern(s), one per line" required></textarea>
-      <div class="form-grid" style="margin-top: 10px;">
-        <input id="rDesc" placeholder="Short description" />
-        <input id="rRem" placeholder="Remediation tip" />
-      </div>
-      <button type="submit" class="btn-blue" style="padding: 8px 16px; font-size: 0.85rem;">Save &amp; Hot-Reload Rule</button>
-    </form>
-  </div>
+    </aside>
 
-  <div class="card" style="overflow-x: auto; margin-bottom: 18px;">
-    <table>
-      <thead>
-        <tr>
-          <th>Rule ID</th>
-          <th>Name</th>
-          <th>Target</th>
-          <th>Severity</th>
-          <th>Source File</th>
-        </tr>
-      </thead>
-      <tbody id="rulesTableBody"></tbody>
-    </table>
-  </div>
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="menu-toggle" aria-label="Toggle navigation" onclick="toggleSidebar()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <h1 class="page-heading">SOC Operations Dashboard</h1>
+        </div>
 
-  <div class="section-header">
-    <h2 class="section-title">Learned Bug Patterns (AI Memory)</h2>
-  </div>
-  <div id="patternsList"></div>
+        <div class="status-strip">
+          <span id="stateBadge" class="badge state-stopped">STOPPED</span>
+          <span id="wsBadge" class="badge ws-disconnected">WS: CONNECTING</span>
+          <span id="llmBadge" class="badge badge-llm">LLM: loading...</span>
+          <span id="userBadge" class="badge badge-user">User: {{ user.username }}</span>
+        </div>
+      </header>
 
-  <div class="section-header">
-    <h2 class="section-title">Raw Cycle Audit Reports (<span id="findingCount">0</span>)</h2>
-  </div>
-  <div id="findingsList"></div>
+      <div id="toastBox" class="toast" role="status"></div>
 
-  <div class="section-header">
-    <h2 class="section-title">Access &amp; Control Audit Trail</h2>
-  </div>
-  <div class="card" style="overflow-x: auto;">
-    <table>
-      <thead>
-        <tr>
-          <th>Time</th>
-          <th>User</th>
-          <th>Action</th>
-          <th>IP Address</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody id="authLogsBody"></tbody>
-    </table>
+      <main class="content">
+        <div id="setupBanner" class="setup-banner">
+          <span><strong>Action Required:</strong> No LLM provider is configured yet. Open Web Setup to connect your self-hosted <code>freellmapi</code>, custom HTTP endpoint, or Gemini API.</span>
+          <a href="/setup" class="btn-link btn-blue">Open Web Setup &rarr;</a>
+        </div>
+
+        <div id="errorBox" class="error-box" role="alert"></div>
+
+        <!-- Primary Control Bar -->
+        <section id="sec-overview" class="control-bar" aria-label="Orchestrator Controls">
+          <div class="btn-group">
+            <button type="button" class="btn-start" onclick="sendAction('start')">&#9654; Start / Resume</button>
+            <button type="button" class="btn-pause" onclick="sendAction('pause')">&#10074;&#10074; Pause</button>
+            <button type="button" class="btn-stop" onclick="sendAction('stop')">&#9632; Stop</button>
+            <button type="button" class="btn-purple" onclick="testLLM()">Test LLM</button>
+            <button type="button" class="btn-blue" onclick="testTelegram()">Test Telegram</button>
+          </div>
+          <div class="btn-group">
+            <span id="tgStatusPill" class="tg-pill">Telegram: checking...</span>
+            <a href="/api/export/sarif" target="_blank" rel="noopener" class="btn-link btn-sm">SARIF</a>
+            <a href="/api/export/json" target="_blank" rel="noopener" class="btn-link btn-sm">JSON</a>
+            <a href="/setup" class="btn-link btn-sm btn-blue">Setup</a>
+          </div>
+        </section>
+
+        <!-- Live Activity Strip -->
+        <div class="telemetry-strip">
+          <div class="telemetry-item">
+            <span>Current Activity:</span>
+            <strong id="activityText">Idle</strong>
+          </div>
+          <div class="telemetry-item">
+            <span>Last Cycle Run:</span>
+            <strong id="lastRunText">Never</strong>
+          </div>
+        </div>
+
+        <!-- KPI Metrics Grid -->
+        <section class="kpi-grid" aria-label="Security Telemetry KPIs">
+          <div class="kpi-card" style="--kpi-accent: var(--red);">
+            <div class="kpi-label">Open Issues</div>
+            <div class="kpi-value" id="openIssuesCount">0</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--green);">
+            <div class="kpi-label">Resolved</div>
+            <div class="kpi-value" id="resolvedIssuesCount">0</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: #64748b;">
+            <div class="kpi-label">False Positives</div>
+            <div class="kpi-value" id="fpIssuesCount">0</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--accent);">
+            <div class="kpi-label">Audit Cycles</div>
+            <div class="kpi-value" id="iterCount">0</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--blue);">
+            <div class="kpi-label">Engine State</div>
+            <div class="kpi-value" id="stateText" style="font-size: 1.15rem; text-transform: uppercase;">stopped</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--purple);">
+            <div class="kpi-label">Active YAML Rules</div>
+            <div class="kpi-value" id="rulesCount">0</div>
+          </div>
+          <div class="kpi-card" style="--kpi-accent: var(--yellow);">
+            <div class="kpi-label">Learned Patterns</div>
+            <div class="kpi-value" id="patternCount">0</div>
+          </div>
+        </section>
+
+        <!-- Human-in-the-Loop Action Queue -->
+        <div id="sec-actions" class="section-header">
+          <h2 class="section-title">Human-in-the-Loop Action Approvals (<span id="pendingActionsHeader">0</span> Pending)</h2>
+        </div>
+        <div id="actionsList"></div>
+
+        <!-- Dual Command Deck: AI Copilot + Live WebSocket Terminal -->
+        <div class="command-deck">
+          <!-- SOC AI Copilot -->
+          <section id="sec-copilot" class="panel" aria-label="Interactive SOC AI Copilot">
+            <div class="panel-head">
+              <div class="panel-title">Interactive SOC AI Copilot</div>
+              <span class="tool-pill">Context-Aware</span>
+            </div>
+            <div class="copilot-chips">
+              <button type="button" class="chip-btn" onclick="quickCopilot('Summarize all open HIGH severity issues and priority fixes.')">Summarize HIGH issues</button>
+              <button type="button" class="chip-btn" onclick="quickCopilot('Give me an Ubuntu VPS hardening checklist based on recent scans.')">VPS hardening checklist</button>
+              <button type="button" class="chip-btn" onclick="quickCopilot('Which findings look like possible false positives?')">Check false positives</button>
+            </div>
+            <div id="copilotMessages" class="chat-box">
+              <div class="chat-msg chat-ai">Hello! Ask me about open vulnerabilities, patch diffs, threat intel, or Ubuntu server hardening.</div>
+            </div>
+            <form class="chat-form" onsubmit="sendCopilotMessage(event)">
+              <input id="copilotInput" type="text" placeholder="Ask SOC Copilot about findings, patches, or logs..." autocomplete="off" />
+              <button id="copilotSendBtn" type="submit" class="btn-blue">Ask Copilot</button>
+            </form>
+          </section>
+
+          <!-- Live WebSocket Telemetry Terminal -->
+          <section id="sec-terminal" class="panel" aria-label="Live Multi-Agent Terminal">
+            <div class="panel-head">
+              <div class="panel-title">Live Multi-Agent Telemetry Stream</div>
+              <div class="btn-group">
+                <button type="button" id="scrollToggleBtn" class="btn-sm" onclick="toggleAutoScroll()">Auto-Scroll: ON</button>
+                <button type="button" class="btn-sm" onclick="clearTerminal()">Clear</button>
+              </div>
+            </div>
+            <div class="terminal-toolbar">
+              <input id="logSearchInput" class="terminal-search" type="text" placeholder="Filter live logs by agent, keyword, or level..." oninput="filterTerminalLogs()" />
+            </div>
+            <div id="terminalBody" class="terminal-body"></div>
+          </section>
+        </div>
+
+        <!-- Sub-Agents Telemetry -->
+        <div id="sec-agents" class="section-header">
+          <h2 class="section-title">Multi-Agent Pipeline Status</h2>
+        </div>
+        <div id="agentsGrid" class="agents-grid"></div>
+
+        <!-- Deduplicated Issues & Auto-Patch Diffs -->
+        <div id="sec-issues" class="section-header">
+          <h2 class="section-title">Deduplicated Security Findings &amp; Auto-Patch Diffs</h2>
+          <div class="filter-toolbar">
+            <input id="issueSearchInput" class="filter-input" type="text" placeholder="Search title, file, category..." oninput="renderIssues()" />
+            <select id="issueSeverityFilter" class="filter-select" onchange="renderIssues()">
+              <option value="ALL">All Severities</option>
+              <option value="CRITICAL">CRITICAL</option>
+              <option value="HIGH">HIGH</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="LOW">LOW</option>
+              <option value="INFO">INFO</option>
+            </select>
+            <button type="button" id="tab-all" class="btn-sm btn-tab-active" onclick="setIssueFilter('all')">All</button>
+            <button type="button" id="tab-open" class="btn-sm" onclick="setIssueFilter('open')">Open</button>
+            <button type="button" id="tab-false_positive" class="btn-sm" onclick="setIssueFilter('false_positive')">False Positives</button>
+            <button type="button" id="tab-resolved" class="btn-sm" onclick="setIssueFilter('resolved')">Resolved</button>
+          </div>
+        </div>
+        <div id="issuesList"></div>
+
+        <!-- Custom YAML Security Rules -->
+        <div id="sec-rules" class="section-header">
+          <h2 class="section-title">Custom YAML Security Rules (<span id="rulesHeaderCount">0</span>)</h2>
+          <div class="btn-group">
+            <button type="button" class="btn-sm btn-blue" onclick="toggleRuleForm()">+ Add Custom Rule</button>
+            <button type="button" class="btn-sm" onclick="reloadRules()">Hot-Reload YAML</button>
+          </div>
+        </div>
+
+        <div id="ruleFormCard" class="card" style="display: none;">
+          <div id="ruleFormMsg" style="font-size: 0.84rem; margin-bottom: 10px;"></div>
+          <form id="customRuleForm" onsubmit="submitCustomRule(event)">
+            <div class="form-grid">
+              <input id="rId" placeholder="Rule ID (e.g. CUSTOM-001)" required />
+              <input id="rName" placeholder="Rule Name" required />
+              <input id="rCategory" placeholder="Category (e.g. OWASP-Injection)" value="Custom" />
+              <select id="rSeverity">
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM" selected>MEDIUM</option>
+                <option value="LOW">LOW</option>
+                <option value="INFO">INFO</option>
+              </select>
+              <select id="rTarget">
+                <option value="code" selected>Target: Code Files</option>
+                <option value="log">Target: Server Logs</option>
+              </select>
+              <input id="rExts" placeholder="Extensions (e.g. .py,.js)" value=".py,.js,.php" />
+            </div>
+            <textarea id="rPatterns" placeholder="Regex pattern(s), one per line" required></textarea>
+            <div class="form-grid" style="margin-top: 10px;">
+              <input id="rDesc" placeholder="Short description" />
+              <input id="rRem" placeholder="Remediation tip" />
+            </div>
+            <button type="submit" class="btn-blue">Save &amp; Hot-Reload Rule</button>
+          </form>
+        </div>
+
+        <div class="card" style="overflow-x: auto; padding: 0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Rule ID</th>
+                <th>Name</th>
+                <th>Target</th>
+                <th>Severity</th>
+                <th>Source File</th>
+              </tr>
+            </thead>
+            <tbody id="rulesTableBody"></tbody>
+          </table>
+        </div>
+
+        <!-- Learned Bug Patterns -->
+        <div id="sec-patterns" class="section-header">
+          <h2 class="section-title">Learned Bug Patterns (AI Memory)</h2>
+        </div>
+        <div id="patternsList"></div>
+
+        <!-- Raw Cycle Reports -->
+        <div id="sec-reports" class="section-header">
+          <h2 class="section-title">Raw Cycle Audit Reports (<span id="findingCount">0</span>)</h2>
+        </div>
+        <div id="findingsList"></div>
+
+        <!-- Access Audit Trail -->
+        <div id="sec-audit-log" class="section-header">
+          <h2 class="section-title">Access &amp; Control Audit Trail</h2>
+        </div>
+        <div class="card" style="overflow-x: auto; padding: 0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>User</th>
+                <th>Action</th>
+                <th>IP Address</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="authLogsBody"></tbody>
+          </table>
+        </div>
+      </main>
+    </div>
   </div>
 
   <script>
@@ -329,7 +1258,16 @@
     let cachedFindings = [];
     let cachedIssues = [];
     let currentIssueFilter = "all";
+    let toastTimer = null;
     const MAX_LOG_LINES = 200;
+
+    function toggleSidebar(forceState) {
+      const sidebar = document.getElementById("sidebar");
+      const overlay = document.getElementById("sidebarOverlay");
+      const next = typeof forceState === "boolean" ? forceState : !sidebar.classList.contains("open");
+      sidebar.classList.toggle("open", next);
+      overlay.classList.toggle("open", next);
+    }
 
     function escapeHtml(text) {
       const div = document.createElement("div");
@@ -343,8 +1281,9 @@
       box.style.display = "block";
       box.style.borderColor = isError ? "var(--red)" : "var(--green)";
       box.style.color = isError ? "#fca5a5" : "#86efac";
-      box.style.background = isError ? "rgba(239, 68, 68, 0.15)" : "rgba(34, 197, 94, 0.15)";
-      setTimeout(() => { box.style.display = "none"; }, 5000);
+      box.style.background = isError ? "rgba(30, 12, 18, 0.96)" : "rgba(10, 26, 22, 0.96)";
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { box.style.display = "none"; }, 5000);
     }
 
     function toggleAutoScroll() {
@@ -362,6 +1301,22 @@
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send("clear");
       }
+    }
+
+    function filterTerminalLogs() {
+      const q = (document.getElementById("logSearchInput")?.value || "").trim().toLowerCase();
+      const lines = document.querySelectorAll("#terminalBody .log-line");
+      lines.forEach(line => {
+        const match = !q || line.textContent.toLowerCase().includes(q);
+        line.style.display = match ? "" : "none";
+      });
+    }
+
+    function quickCopilot(promptText) {
+      const input = document.getElementById("copilotInput");
+      if (!input) return;
+      input.value = promptText;
+      input.focus();
     }
 
     async function logout() {
@@ -433,12 +1388,21 @@
 
     function renderIssues() {
       const container = document.getElementById("issuesList");
-      const filtered = currentIssueFilter === "all"
-        ? cachedIssues
-        : cachedIssues.filter(i => i.status === currentIssueFilter);
+      const searchQ = (document.getElementById("issueSearchInput")?.value || "").trim().toLowerCase();
+      const sevFilter = document.getElementById("issueSeverityFilter")?.value || "ALL";
+
+      const filtered = cachedIssues.filter(i => {
+        if (currentIssueFilter !== "all" && i.status !== currentIssueFilter) return false;
+        if (sevFilter !== "ALL" && (i.severity || "").toUpperCase() !== sevFilter) return false;
+        if (searchQ) {
+          const hay = `${i.title || ""} ${i.category || ""} ${i.file_path || ""} ${i.description || ""}`.toLowerCase();
+          if (!hay.includes(searchQ)) return false;
+        }
+        return true;
+      });
 
       if (!filtered.length) {
-        container.innerHTML = `<div class="card" style="color: var(--muted);">No deduplicated findings in this view yet.</div>`;
+        container.innerHTML = `<div class="card" style="color: var(--muted);">No deduplicated findings match the current view or filter.</div>`;
         return;
       }
 
@@ -446,9 +1410,10 @@
         const loc = issue.file_path
           ? `${escapeHtml(issue.file_path)}${issue.line_number ? `:${issue.line_number}` : ""}`
           : "general";
+        const sevClass = `sev-border-${escapeHtml((issue.severity || "INFO").toUpperCase())}`;
 
         return `
-          <div class="issue-card ${issue.status === "false_positive" ? "issue-fp" : ""}">
+          <div class="issue-card ${sevClass} ${issue.status === "false_positive" ? "issue-fp" : ""}">
             <div class="finding-header">
               <div>
                 <strong>#${issue.id} ${escapeHtml(issue.title)}</strong>
@@ -458,20 +1423,20 @@
               <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                 <span class="sev sev-${escapeHtml(issue.severity)}">${escapeHtml(issue.severity)}</span>
                 <span class="pill pill-${escapeHtml(issue.status)}">${escapeHtml(issue.status.replace("_", " "))}</span>
-                <span style="color: var(--muted); font-size: 0.78rem;">FP: <code>${escapeHtml(issue.fingerprint.slice(0, 10))}</code> &bull; Seen ${issue.occurrences}x</span>
+                <span style="color: var(--muted); font-size: 0.76rem; font-family: var(--font-mono);">FP:${escapeHtml(issue.fingerprint.slice(0, 10))} &bull; ${issue.occurrences}x</span>
               </div>
             </div>
-            <div style="font-size: 0.88rem; color: #d8e1f8; margin-bottom: 6px;">${escapeHtml(issue.description)}</div>
-            <div style="font-size: 0.84rem; color: #86efac; margin-bottom: 10px;"><strong>Remediation:</strong> ${escapeHtml(issue.remediation)}</div>
+            <div style="font-size: 0.87rem; color: var(--text-secondary); margin-bottom: 10px; line-height: 1.5;">${escapeHtml(issue.description)}</div>
+            <div class="remediation-box"><strong>Remediation:</strong> ${escapeHtml(issue.remediation)}</div>
 
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-              <button class="btn-sm" style="border-color: var(--purple); color: #d8b4fe;" onclick="generatePatch(${issue.id})">
+              <button type="button" class="btn-sm btn-purple" onclick="generatePatch(${issue.id})">
                 ${issue.patch_diff ? "Regenerate Patch Diff" : "Generate Auto-Patch Diff"}
               </button>
-              ${issue.patch_diff ? `<button class="btn-sm" onclick="copyPatch(${issue.id})">Copy Patch</button>` : ""}
-              ${issue.status !== "false_positive" ? `<button class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'false_positive')">Mark False Positive</button>` : ""}
-              ${issue.status !== "resolved" ? `<button class="btn-sm" style="border-color: var(--green); color: #86efac;" onclick="updateIssueStatus(${issue.id}, 'resolved')">Mark Resolved</button>` : ""}
-              ${issue.status !== "open" ? `<button class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'open')">Reopen</button>` : ""}
+              ${issue.patch_diff ? `<button type="button" class="btn-sm" onclick="copyPatch(${issue.id})">Copy Patch</button>` : ""}
+              ${issue.status !== "false_positive" ? `<button type="button" class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'false_positive')">Mark False Positive</button>` : ""}
+              ${issue.status !== "resolved" ? `<button type="button" class="btn-sm btn-approve" onclick="updateIssueStatus(${issue.id}, 'resolved')">Mark Resolved</button>` : ""}
+              ${issue.status !== "open" ? `<button type="button" class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'open')">Reopen</button>` : ""}
             </div>
 
             ${issue.patch_diff ? `<div class="diff-box">${renderDiffHtml(issue.patch_diff)}</div>` : ""}
@@ -635,6 +1600,10 @@
         <span class="log-src">[${escapeHtml(ev.source || "System")}]</span>
         <span class="log-msg">${escapeHtml(ev.message || "")}</span>
       `;
+      const q = (document.getElementById("logSearchInput")?.value || "").trim().toLowerCase();
+      if (q && !line.textContent.toLowerCase().includes(q)) {
+        line.style.display = "none";
+      }
       term.appendChild(line);
       while (term.children.length > MAX_LOG_LINES) {
         term.removeChild(term.firstChild);
@@ -676,12 +1645,12 @@
       if (meta.agents) {
         const agentsGrid = document.getElementById("agentsGrid");
         agentsGrid.innerHTML = Object.entries(meta.agents).map(([name, info]) => `
-          <div class="card">
+          <div class="card" style="margin-bottom: 0;">
             <div class="agent-head">
               <span class="agent-title">${escapeHtml(name)}</span>
               <span class="pill pill-${escapeHtml(info.status)}">${escapeHtml(info.status)}</span>
             </div>
-            <div class="mini">Status: <strong>${escapeHtml(info.last_severity)}</strong></div>
+            <div class="mini">Last Severity: <strong>${escapeHtml(info.last_severity)}</strong></div>
             <div class="mini">Last Run: ${escapeHtml(info.last_run || "Never")} &bull; ${info.enabled ? "Enabled" : "Disabled"}</div>
           </div>
         `).join("");
@@ -709,6 +1678,9 @@
         document.getElementById("fpIssuesCount").textContent = ic.false_positive;
         document.getElementById("resolvedIssuesCount").textContent = ic.resolved;
 
+        const navOpen = document.getElementById("navOpenBadge");
+        if (navOpen) navOpen.textContent = ic.open;
+
         renderIssues();
 
         document.getElementById("findingCount").textContent = cachedFindings.length;
@@ -716,6 +1688,9 @@
         document.getElementById("rulesCount").textContent = data.rules_count ?? 0;
         document.getElementById("rulesHeaderCount").textContent = data.rules_count ?? 0;
         document.getElementById("pendingActionsHeader").textContent = data.pending_actions_count ?? 0;
+
+        const navPending = document.getElementById("navPendingBadge");
+        if (navPending) navPending.textContent = data.pending_actions_count ?? 0;
 
         const tgPill = document.getElementById("tgStatusPill");
         tgPill.textContent = data.telegram_enabled
@@ -725,7 +1700,7 @@
         const actionsList = document.getElementById("actionsList");
         const actions = data.actions || [];
         if (!actions.length) {
-          actionsList.innerHTML = `<div class="card" style="color: var(--muted); margin-bottom: 18px;">No high-risk actions queued. When ServerMonitorAgent detects an attacking IP or critical threat, it will appear here for your Approve / Reject decision.</div>`;
+          actionsList.innerHTML = `<div class="card" style="color: var(--muted);">No high-risk actions queued. When ServerMonitorAgent detects an attacking IP or critical threat, it will appear here for your Approve / Reject decision.</div>`;
         } else {
           actionsList.innerHTML = actions.map(a => `
             <div class="action-card ${a.status === 'pending' ? 'action-card-pending' : ''}">
@@ -734,17 +1709,17 @@
                   <strong>Action #${a.id}</strong> &mdash; <code>${escapeHtml(a.action_type)}</code> on <code>${escapeHtml(a.target)}</code>
                   <span class="sev sev-${escapeHtml(a.severity)}" style="margin-left: 8px;">${escapeHtml(a.severity)}</span>
                 </div>
-                <div>
+                <div style="display: flex; align-items: center; gap: 8px;">
                   <span class="pill pill-${escapeHtml(a.status)}">${escapeHtml(a.status)}</span>
-                  <span style="color: var(--muted); font-size: 0.78rem; margin-left: 8px;">${escapeHtml(a.created_at)}</span>
+                  <span style="color: var(--muted); font-size: 0.76rem; font-family: var(--font-mono);">${escapeHtml(a.created_at)}</span>
                 </div>
               </div>
-              <div style="font-size: 0.88rem; color: #dbeafe; margin-bottom: 10px;">${escapeHtml(a.reason)}</div>
+              <div style="font-size: 0.87rem; color: #dbeafe; margin-bottom: 10px;">${escapeHtml(a.reason)}</div>
               ${
                 a.status === "pending"
                   ? `<div style="display: flex; gap: 8px;">
-                       <button class="btn-approve" onclick="resolveAction(${a.id}, 'approve')">Approve &amp; Execute</button>
-                       <button class="btn-reject" onclick="resolveAction(${a.id}, 'reject')">Reject</button>
+                       <button type="button" class="btn-approve" onclick="resolveAction(${a.id}, 'approve')">Approve &amp; Execute</button>
+                       <button type="button" class="btn-reject" onclick="resolveAction(${a.id}, 'reject')">Reject</button>
                      </div>`
                   : `<div class="mini">Decided by <strong>${escapeHtml(a.decided_by)}</strong> at ${escapeHtml(a.decided_at)} ${a.execution_output ? `&mdash; <code>${escapeHtml(a.execution_output)}</code>` : ""}</div>`
               }
@@ -761,7 +1736,7 @@
                 <td>${escapeHtml(r.name)}</td>
                 <td><span class="tool-pill">${escapeHtml(r.target_type)}</span></td>
                 <td><span class="sev sev-${escapeHtml(r.severity)}">${escapeHtml(r.severity)}</span></td>
-                <td style="color: var(--muted);">${escapeHtml(r.source_file)}</td>
+                <td style="color: var(--muted); font-family: var(--font-mono); font-size: 0.78rem;">${escapeHtml(r.source_file)}</td>
               </tr>
             `).join("")
           : `<tr><td colspan="5" style="color: var(--muted);">No YAML rules loaded.</td></tr>`;
@@ -779,14 +1754,14 @@
                   <span class="tool-pill" style="margin-left: 8px;">${escapeHtml(p.category)}</span>
                   <span class="tool-pill">${escapeHtml(p.language)}</span>
                 </div>
-                <div>
+                <div style="display: flex; align-items: center; gap: 8px;">
                   <span class="sev sev-${escapeHtml(p.severity)}">${escapeHtml(p.severity)}</span>
-                  <span style="color: var(--muted); font-size: 0.8rem; margin-left: 8px;">Seen ${p.occurrences}x</span>
+                  <span style="color: var(--muted); font-size: 0.78rem; font-family: var(--font-mono);">Seen ${p.occurrences}x</span>
                 </div>
               </div>
-              <div style="font-size: 0.88rem; color: #d8e1f8; margin-bottom: 6px;">${escapeHtml(p.description)}</div>
-              ${p.regex_signature ? `<div style="margin-bottom: 6px; font-size: 0.82rem; color: var(--muted);">Regex Signature: <code>${escapeHtml(p.regex_signature)}</code></div>` : ""}
-              <div style="font-size: 0.84rem; color: #86efac;"><strong>Fix:</strong> ${escapeHtml(p.remediation)}</div>
+              <div style="font-size: 0.87rem; color: var(--text-secondary); margin-bottom: 8px;">${escapeHtml(p.description)}</div>
+              ${p.regex_signature ? `<div style="margin-bottom: 8px; font-size: 0.8rem; color: var(--muted);">Regex Signature: <code>${escapeHtml(p.regex_signature)}</code></div>` : ""}
+              <div class="remediation-box" style="margin-bottom: 0;"><strong>Fix:</strong> ${escapeHtml(p.remediation)}</div>
             </div>
           `).join("");
         }
@@ -796,10 +1771,10 @@
         authLogsBody.innerHTML = authLogs.length
           ? authLogs.map(l => `
               <tr>
-                <td>${escapeHtml(l.created_at)}</td>
+                <td style="font-family: var(--font-mono); font-size: 0.78rem;">${escapeHtml(l.created_at)}</td>
                 <td>${escapeHtml(l.username)}</td>
                 <td><code>${escapeHtml(l.action)}</code></td>
-                <td>${escapeHtml(l.ip_address)}</td>
+                <td style="font-family: var(--font-mono); font-size: 0.78rem;">${escapeHtml(l.ip_address)}</td>
                 <td>${escapeHtml(l.status)}</td>
               </tr>
             `).join("")
@@ -826,9 +1801,9 @@
                   <strong>Cycle #${f.iteration}</strong> &mdash; <span>${escapeHtml(f.target)}</span>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                  <button class="btn-sm" onclick="copyForGeminiPro(${idx})">Copy for Gemini Pro</button>
+                  <button type="button" class="btn-sm" onclick="copyForGeminiPro(${idx})">Copy for Gemini Pro</button>
                   <span class="sev sev-${escapeHtml(f.severity)}">${escapeHtml(f.severity)}</span>
-                  <span style="color: var(--muted); font-size: 0.8rem;">${escapeHtml(f.created_at)}</span>
+                  <span style="color: var(--muted); font-size: 0.78rem; font-family: var(--font-mono);">${escapeHtml(f.created_at)}</span>
                 </div>
               </div>
               ${tools ? `<div class="tools-row">${tools}</div>` : ""}

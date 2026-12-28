@@ -3,112 +3,331 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login — Cybersecurity Multi-Agent Audit Platform</title>
+  <title>Sign In — Cyber Audit Agent SOC</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --card: #121933;
-      --border: #243055;
-      --text: #e6ecff;
-      --muted: #93a3c7;
-      --blue: #3b82f6;
+      --bg: #060913;
+      --surface: #0d1424;
+      --surface-elevated: #111b2e;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-focus: #38bdf8;
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --accent-strong: #0284c7;
+      --indigo: #6366f1;
       --red: #ef4444;
+      --green: #22c55e;
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+
+    * { box-sizing: border-box; }
+
     body {
-      background: var(--bg);
-      color: var(--text);
+      margin: 0;
       min-height: 100vh;
+      font-family: var(--font-sans);
+      color: var(--text);
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at 18% 18%, rgba(56, 189, 248, 0.12), transparent 36%),
+        radial-gradient(circle at 82% 80%, rgba(99, 102, 241, 0.12), transparent 38%),
+        linear-gradient(rgba(148, 163, 184, 0.035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.035) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
+      padding: 24px 16px;
+      -webkit-font-smoothing: antialiased;
     }
-    .login-card {
+
+    .auth-shell {
       width: 100%;
-      max-width: 400px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 28px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+      max-width: 440px;
     }
-    h1 { font-size: 1.35rem; margin-bottom: 6px; }
-    .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 22px; }
-    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
-    input {
-      width: 100%;
-      padding: 11px 12px;
-      margin-bottom: 16px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #090e1d;
-      color: var(--text);
-      font-size: 0.95rem;
-      outline: none;
+
+    .brand-bar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 22px;
     }
-    input:focus { border-color: var(--blue); }
-    button {
-      width: 100%;
-      padding: 11px;
-      border: none;
-      border-radius: 8px;
-      background: var(--blue);
-      color: #fff;
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(99, 102, 241, 0.28));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      box-shadow: 0 8px 24px rgba(2, 132, 199, 0.22);
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .brand-name {
+      font-size: 1.05rem;
       font-weight: 700;
-      font-size: 0.96rem;
-      cursor: pointer;
+      letter-spacing: -0.015em;
+      color: var(--text);
     }
-    button:hover { opacity: 0.92; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+    .brand-tag {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+    }
+
+    .card {
+      background: linear-gradient(180deg, rgba(17, 27, 46, 0.94), rgba(13, 20, 36, 0.96));
+      border: 1px solid var(--border);
+      border-top-color: rgba(148, 163, 184, 0.26);
+      border-radius: 16px;
+      padding: 32px 28px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+      backdrop-filter: blur(14px);
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 0 0 24px;
+      color: var(--muted);
+      font-size: 0.875rem;
+      line-height: 1.45;
+    }
+
     .error-box {
       display: none;
-      background: rgba(239, 68, 68, 0.16);
-      border: 1px solid var(--red);
+      margin-bottom: 18px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.4);
       color: #fca5a5;
-      padding: 10px 12px;
-      border-radius: 8px;
-      font-size: 0.86rem;
+      font-size: 0.84rem;
+      line-height: 1.4;
+    }
+
+    .field {
       margin-bottom: 16px;
     }
-    .footer-note {
-      margin-top: 18px;
-      font-size: 0.78rem;
+
+    label {
+      display: block;
+      margin-bottom: 7px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--text-secondary);
+      letter-spacing: 0.01em;
+    }
+
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+
+    input {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(6, 9, 19, 0.78);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 0.92rem;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+    }
+
+    input.has-toggle {
+      padding-right: 44px;
+    }
+
+    input::placeholder {
+      color: #5b6b86;
+    }
+
+    input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      background: rgba(6, 9, 19, 0.96);
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+    }
+
+    .toggle-pw {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: none;
       color: var(--muted);
-      text-align: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      transition: color 0.15s ease, background 0.15s ease;
+    }
+
+    .toggle-pw:hover {
+      color: var(--text);
+      background: rgba(148, 163, 184, 0.12);
+    }
+
+    .btn-submit {
+      width: 100%;
+      margin-top: 8px;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0ea5e9, #3b82f6);
+      color: #ffffff;
+      font-family: var(--font-sans);
+      font-size: 0.92rem;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 8px 20px rgba(14, 165, 233, 0.25);
+      transition: transform 0.12s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+    }
+
+    .btn-submit:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 10px 24px rgba(14, 165, 233, 0.35);
+    }
+
+    .btn-submit:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .btn-submit:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .security-meta {
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+
+    .status-dot {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #86efac;
+    }
+
+    .status-dot::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
     }
   </style>
 </head>
 <body>
-  <div class="login-card">
-    <h1>Cybersecurity AI Agent</h1>
-    <div class="sub">Sign in with your admin credentials to access the live audit dashboard.</div>
+  <main class="auth-shell">
+    <div class="brand-bar">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <span class="brand-name">Cyber Audit Agent</span>
+        <span class="brand-tag">Autonomous SOC Console</span>
+      </div>
+    </div>
 
-    <div id="errorBox" class="error-box"></div>
+    <section class="card" aria-label="Administrator Sign In">
+      <h1>Sign in to Command Center</h1>
+      <p class="subtitle">Authenticate with your local administrator credentials to manage multi-agent security audits and live telemetry.</p>
 
-    <form id="loginForm">
-      <label for="username">Username</label>
-      <input id="username" name="username" type="text" autocomplete="username" required autofocus />
+      <div id="errorBox" class="error-box" role="alert"></div>
 
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <form id="loginForm">
+        <div class="field">
+          <label for="username">Username</label>
+          <div class="input-wrap">
+            <input id="username" name="username" type="text" autocomplete="username" placeholder="admin" required autofocus />
+          </div>
+        </div>
 
-      <button id="submitBtn" type="submit">Sign In</button>
-    </form>
+        <div class="field">
+          <label for="password">Password</label>
+          <div class="input-wrap">
+            <input id="password" name="password" class="has-toggle" type="password" autocomplete="current-password" placeholder="Enter your password" required />
+            <button type="button" class="toggle-pw" id="togglePasswordBtn" aria-label="Show password" title="Toggle password visibility" onclick="togglePasswordVisibility()">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
+          </div>
+        </div>
 
-    <div class="footer-note">Protected by PBKDF2-SHA256 + JWT HttpOnly Session + Rate Limiting</div>
-  </div>
+        <button id="submitBtn" class="btn-submit" type="submit">Sign In</button>
+      </form>
+
+      <div class="security-meta">
+        <span class="status-dot">Local VPS Protected</span>
+        <span>PBKDF2-SHA256 &bull; HttpOnly</span>
+      </div>
+    </section>
+  </main>
 
   <script>
-    const form = document.getElementById("loginForm");
-    const errBox = document.getElementById("errorBox");
-    const btn = document.getElementById("submitBtn");
+    function togglePasswordVisibility() {
+      const pw = document.getElementById("password");
+      const btn = document.getElementById("togglePasswordBtn");
+      const isHidden = pw.type === "password";
+      pw.type = isHidden ? "text" : "password";
+      btn.setAttribute("aria-label", isHidden ? "Hide password" : "Show password");
+    }
 
-    form.addEventListener("submit", async (e) => {
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
       e.preventDefault();
+      const btn = document.getElementById("submitBtn");
+      const errBox = document.getElementById("errorBox");
       errBox.style.display = "none";
       btn.disabled = true;
-      btn.textContent = "Signing in...";
+      btn.textContent = "Authenticating...";
 
       try {
         const res = await fetch("/api/auth/login", {
@@ -121,7 +340,7 @@
         });
         const data = await res.json();
         if (!res.ok) {
-          errBox.textContent = data.detail || "Login failed.";
+          errBox.textContent = data.detail || "Invalid credentials.";
           errBox.style.display = "block";
           btn.disabled = false;
           btn.textContent = "Sign In";
@@ -129,7 +348,7 @@
         }
         window.location.href = "/";
       } catch (err) {
-        errBox.textContent = "Network error. Please try again.";
+        errBox.textContent = "Unable to reach the Cyber Audit Agent server.";
         errBox.style.display = "block";
         btn.disabled = false;
         btn.textContent = "Sign In";
