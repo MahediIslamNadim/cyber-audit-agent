@@ -50,6 +50,7 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from agents.triage_patch_agent import dry_run_patch_diff
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -326,7 +327,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +376,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -419,6 +420,16 @@ async def api_llm_test(user: dict = Depends(require_auth)):
 
 # --- Deduplicated Issues, False Positive & Auto-Patch Endpoints ---
 
+def _attach_patch_dry_run(issues: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    for issue in issues:
+        if issue.get("patch_diff"):
+            issue["patch_dry_run"] = dry_run_patch_diff(
+                file_path=issue.get("file_path") or "",
+                patch_diff=issue.get("patch_diff") or "",
+            )
+    return issues
+
+
 @app.get("/api/issues")
 async def api_list_issues(
     status_filter: Optional[str] = None,
@@ -426,7 +437,7 @@ async def api_list_issues(
 ):
     return {
         "counts": get_bug_issue_counts(),
-        "issues": get_bug_issues(status_filter=status_filter, limit=60),
+        "issues": _attach_patch_dry_run(get_bug_issues(status_filter=status_filter, limit=60)),
     }
 
 
@@ -470,11 +481,22 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
     log_auth_event(user["username"], f"issue:{issue_id}:generate_patch", get_client_ip(request), "ok")
+    return res
+
+
+@app.get("/api/issues/{issue_id}/patch-preview")
+async def api_patch_preview(
+    issue_id: int,
+    user: dict = Depends(require_auth),
+):
+    res = await asyncio.to_thread(orchestrator.patch_agent.preview_patch_for_issue, issue_id)
+    if not res.get("ok"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Issue not found"))
     return res
 
 
@@ -511,7 +533,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -623,7 +645,7 @@ async def get_status(user: dict = Depends(require_auth)):
         "agents": orchestrator.agent_statuses,
         "llm": llm_router.get_status(),
         "daily": daily_scheduler.get_status(),
-        "issues": get_bug_issues(limit=40),
+        "issues": _attach_patch_dry_run(get_bug_issues(limit=40)),
         "issue_counts": get_bug_issue_counts(),
         "patterns": patterns,
         "patterns_count": len(patterns),

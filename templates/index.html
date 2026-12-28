@@ -468,7 +468,9 @@
               <button class="btn-sm" style="border-color: var(--purple); color: #d8b4fe;" onclick="generatePatch(${issue.id})">
                 ${issue.patch_diff ? "Regenerate Patch Diff" : "Generate Auto-Patch Diff"}
               </button>
+              ${issue.patch_diff ? `<button class="btn-sm" onclick="previewPatch(${issue.id})">Dry-Run Preview</button>` : ""}
               ${issue.patch_diff ? `<button class="btn-sm" onclick="copyPatch(${issue.id})">Copy Patch</button>` : ""}
+              ${issue.patch_diff ? renderDryRunBadge(issue.patch_dry_run) : ""}
               ${issue.status !== "false_positive" ? `<button class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'false_positive')">Mark False Positive</button>` : ""}
               ${issue.status !== "resolved" ? `<button class="btn-sm" style="border-color: var(--green); color: #86efac;" onclick="updateIssueStatus(${issue.id}, 'resolved')">Mark Resolved</button>` : ""}
               ${issue.status !== "open" ? `<button class="btn-sm" onclick="updateIssueStatus(${issue.id}, 'open')">Reopen</button>` : ""}
@@ -503,6 +505,31 @@
         await fetchFullStatus();
       } else {
         showToast(`Patch generation failed: ${data.detail || data.error}`, true);
+      }
+    }
+
+    function renderDryRunBadge(dryRun) {
+      if (!dryRun || !dryRun.badge) return "";
+      const color = dryRun.applicable
+        ? "border-color: var(--green); color: #86efac;"
+        : dryRun.status === "no_local_target"
+          ? "border-color: var(--yellow); color: #fde68a;"
+          : "border-color: var(--red); color: #fca5a5;";
+      const title = escapeHtml(dryRun.message || "");
+      return `<span class="tool-pill" style="${color}" title="${title}">${escapeHtml(dryRun.badge)}</span>`;
+    }
+
+    async function previewPatch(issueId) {
+      showToast(`Running sandbox dry-run for Issue #${issueId}...`);
+      const res = await fetch(`/api/issues/${issueId}/patch-preview`);
+      if (res.status === 401) { window.location.href = "/login"; return; }
+      const data = await res.json();
+      if (res.ok && data.ok && data.dry_run) {
+        const dr = data.dry_run;
+        showToast(`[${dr.badge}] ${dr.message}`, !dr.applicable);
+        await fetchFullStatus();
+      } else {
+        showToast(`Dry-run preview failed: ${data.detail || data.error}`, true);
       }
     }
 
