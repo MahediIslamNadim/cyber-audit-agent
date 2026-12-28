@@ -1,14 +1,18 @@
 from typing import Callable, Optional
 from llm_router import LLMRouter
 from agents.base import BaseAgent, AgentResult
+from agents.security_guardrails import UNTRUSTED_DATA_SECURITY_NOTICE
 from tools import THREAT_INTEL_TOOLS
 
-THREAT_INTEL_SYSTEM_PROMPT = """You are ThreatIntelAgent, a specialized defensive Cyber Threat Intelligence & CVE analyst.
+THREAT_INTEL_SYSTEM_PROMPT = (
+    """You are ThreatIntelAgent, a specialized defensive Cyber Threat Intelligence & CVE analyst.
 Your job per cycle:
 1. Run `check_dependency_cves` to query the live OSV.dev CVE database for any requirements.txt or package.json files inside TARGET_AUDIT_DIR.
 2. Optionally inspect recent auth/nginx logs via `scan_logs_with_yaml_rules` and if a suspicious external public IP is spotted, call `check_ip_reputation` to verify whether it is a known malicious IP.
 3. Return a concise Markdown report starting with `SEVERITY: HIGH|MEDIUM|LOW|INFO`, followed by **CVE & Dependency Findings**, **IP Threat Intelligence**, and **Upgrade / Mitigation Steps**.
 """
+    + UNTRUSTED_DATA_SECURITY_NOTICE
+)
 
 
 class ThreatIntelAgent(BaseAgent):

@@ -12,6 +12,11 @@ from tool_installer import (
     run_security_tool,
     list_available_tools,
 )
+from agents.security_guardrails import (
+    isolate_untrusted_content,
+    sanitize_http_headers,
+    validate_tool_arguments,
+)
 
 SUPPORTED_EXTENSIONS = {
     ".py", ".js", ".ts", ".php", ".html", ".sql",
@@ -54,7 +59,11 @@ def list_audit_files() -> Dict[str, Any]:
 
 
 def read_code_file(relative_path: str) -> Dict[str, Any]:
-    """Safely read a source code file inside TARGET_AUDIT_DIR (strict path traversal protection)."""
+    """Safely read a source code file inside TARGET_AUDIT_DIR with path traversal and prompt-injection isolation."""
+    ok, reason = validate_tool_arguments("read_code_file", {"relative_path": relative_path})
+    if not ok:
+        return {"error": f"Access denied: {reason}", "blocked_by": "security_guardrails"}
+
     base = _safe_base_dir()
     target = (base / relative_path).resolve()
 
@@ -65,10 +74,21 @@ def read_code_file(relative_path: str) -> Dict[str, Any]:
 
     content = target.read_text(encoding="utf-8", errors="ignore")
     truncated = len(content) > MAX_FILE_CHARS
+    clipped = content[:MAX_FILE_CHARS]
+    isolation = isolate_untrusted_content(
+        clipped,
+        source_label=relative_path,
+        source_type="source_code",
+        max_chars=MAX_FILE_CHARS,
+    )
     return {
         "file": relative_path,
         "truncated": truncated,
-        "content": content[:MAX_FILE_CHARS],
+        "content": clipped,
+        "isolated_content": isolation["isolated_content"],
+        "prompt_injection_detected": isolation["prompt_injection_detected"],
+        "injection_risk": isolation["injection_risk"],
+        "injection_signals": isolation["injection_signals"],
     }
 
 
@@ -156,7 +176,14 @@ def list_custom_rules() -> Dict[str, Any]:
 
 
 def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]:
-    """Read the last N lines of whitelisted Ubuntu server logs (auth, nginx_error, nginx_access)."""
+    """Read the last N lines of whitelisted Ubuntu server logs with prompt-injection isolation."""
+    ok, reason = validate_tool_arguments(
+        "check_server_logs",
+        {"log_type": log_type, "lines": lines},
+    )
+    if not ok:
+        return {"error": reason, "blocked_by": "security_guardrails"}
+
     allowed_logs = {
         "auth": "/var/log/auth.log",
         "nginx_error": "/var/log/nginx/error.log",
@@ -175,14 +202,29 @@ def check_server_logs(log_type: str = "auth", lines: int = 40) -> Dict[str, Any]
         with path_obj.open("r", encoding="utf-8", errors="ignore") as f:
             all_lines = f.readlines()
         tail = "".join(all_lines[-safe_lines:])
+        isolation = isolate_untrusted_content(
+            tail,
+            source_label=log_path,
+            source_type="server_log",
+            max_chars=MAX_FILE_CHARS,
+        )
         return {
             "log_type": log_type,
             "path": log_path,
             "lines_returned": min(len(all_lines), safe_lines),
             "content": tail,
+            "isolated_content": isolation["isolated_content"],
+            "prompt_injection_detected": isolation["prompt_injection_detected"],
+            "injection_risk": isolation["injection_risk"],
+            "injection_signals": isolation["injection_signals"],
         }
     except PermissionError:
         return {"log_type": log_type, "error": f"Permission denied reading {log_path}. Add user to 'adm' group."}
+
+
+def inspect_http_headers_safe(headers: Dict[str, Any]) -> Dict[str, Any]:
+    """Sanitize untrusted HTTP headers and flag indirect prompt-injection attempts."""
+    return sanitize_http_headers(headers)
 
 
 def scan_logs_with_yaml_rules(log_type: str = "auth", lines: int = 80) -> Dict[str, Any]:
@@ -190,7 +232,11 @@ def scan_logs_with_yaml_rules(log_type: str = "auth", lines: int = 80) -> Dict[s
     log_data = check_server_logs(log_type=log_type, lines=lines)
     if "error" in log_data or "content" not in log_data:
         return log_data
-    return rule_engine.scan_log_content(log_type, log_data["content"])
+    result = rule_engine.scan_log_content(log_type, log_data["content"])
+    if log_data.get("prompt_injection_detected"):
+        result["prompt_injection_detected"] = True
+        result["injection_signals"] = log_data.get("injection_signals", [])
+    return result
 
 
 def check_open_ports() -> Dict[str, Any]:
@@ -224,6 +270,13 @@ def propose_remediation_action(
     Propose a high-risk defensive remediation action for Human-in-the-Loop approval.
     Allowed action_type: 'block_ip', 'reload_nginx', 'kill_process'.
     """
+    ok, err = validate_tool_arguments(
+        "propose_remediation_action",
+        {"action_type": action_type, "target": target, "reason": reason},
+    )
+    if not ok:
+        return {"error": f"Blocked by security guardrails: {err}", "blocked_by": "security_guardrails"}
+
     return propose_high_risk_action(
         action_type=action_type,
         target=target,
@@ -249,6 +302,7 @@ CODE_AUDIT_TOOLS = [
 SERVER_MONITOR_TOOLS = [
     check_server_logs,
     scan_logs_with_yaml_rules,
+    inspect_http_headers_safe,
     check_open_ports,
     check_top_processes,
     propose_remediation_action,
