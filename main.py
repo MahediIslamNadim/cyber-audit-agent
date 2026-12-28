@@ -50,6 +50,7 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from agents.recon_agent import recon_agent
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -97,6 +98,13 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+class ReconScanPayload(BaseModel):
+    target_url: str
+    allowed_targets: Optional[List[str]] = None
+    excluded_targets: Optional[List[str]] = None
+    check_endpoints: bool = True
+    check_tls: bool = True
 
 
 @asynccontextmanager
@@ -326,7 +334,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +383,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,12 +478,50 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
     log_auth_event(user["username"], f"issue:{issue_id}:generate_patch", get_client_ip(request), "ok")
     return res
+
+
+
+
+# --- Red Team Recon & Attack Surface Discovery Endpoint (RT-2) ---
+
+@app.post("/api/redteam/recon/scan")
+async def api_redteam_recon_scan(
+    payload: ReconScanPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    result = await asyncio.to_thread(
+        recon_agent.run_surface_scan,
+        payload.target_url,
+        payload.allowed_targets,
+        payload.excluded_targets,
+        payload.check_endpoints,
+        payload.check_tls,
+    )
+    if result.get("blocked"):
+        log_auth_event(
+            user["username"],
+            f"redteam:recon:blocked({payload.target_url[:40]})",
+            get_client_ip(request),
+            "blocked",
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=result.get("error", "Target blocked by RoE scope policy."),
+        )
+    log_auth_event(
+        user["username"],
+        f"redteam:recon:scan({result.get('severity', 'INFO')})",
+        get_client_ip(request),
+        "ok",
+    )
+    return result
 
 
 # --- Protected YAML Rule Engine Endpoints (Phase 4) ---
@@ -511,7 +557,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
