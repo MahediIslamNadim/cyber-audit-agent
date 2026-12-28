@@ -1,9 +1,11 @@
 from typing import Callable, Optional
 from llm_router import LLMRouter
 from agents.base import BaseAgent, AgentResult
+from agents.security_guardrails import UNTRUSTED_DATA_SECURITY_NOTICE
 from tools import SERVER_MONITOR_TOOLS
 
-SERVER_MONITOR_SYSTEM_PROMPT = """You are ServerMonitorAgent, a specialized defensive Ubuntu VPS security monitor with a YAML Custom Rule Engine, autonomous tool auto-installation, and Human-in-the-Loop remediation proposals.
+SERVER_MONITOR_SYSTEM_PROMPT = (
+    """You are ServerMonitorAgent, a specialized defensive Ubuntu VPS security monitor with a YAML Custom Rule Engine, autonomous tool auto-installation, and Human-in-the-Loop remediation proposals.
 Your job is to inspect the local server posture using your tools:
 1. Run `scan_logs_with_yaml_rules` on `auth` and `nginx_access` logs to detect SSH brute-force, sudo failures, or web attack probes using active YAML rules.
 2. Check listening network sockets with `check_open_ports`.
@@ -12,6 +14,8 @@ Your job is to inspect the local server posture using your tools:
 5. If you detect a clear active external attacker IP (e.g., repeated SSH brute-force attempts from a public IP) or a confirmed malicious process PID, call `propose_remediation_action` (e.g., `action_type="block_ip"`, `target="<public_ip>"`) so the human admin can Approve or Reject it safely from the Web Dashboard. NEVER try to execute `ufw` or `kill` directly.
 6. Return a concise Markdown report starting with `SEVERITY: HIGH|MEDIUM|LOW|INFO`, followed by **Telemetry Checked**, **Findings**, and **Hardening Actions**.
 """
+    + UNTRUSTED_DATA_SECURITY_NOTICE
+)
 
 
 class ServerMonitorAgent(BaseAgent):
