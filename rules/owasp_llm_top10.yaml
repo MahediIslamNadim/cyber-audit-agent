@@ -1,0 +1,64 @@
+rules:
+  - id: LLM01-PROMPT-INJECTION-CONCAT
+    name: Unsanitized User Input Interpolated into System Prompt
+    category: OWASP-LLM-Top10
+    severity: HIGH
+    target_type: code
+    extensions: [".py", ".js", ".ts"]
+    enabled: true
+    patterns:
+      - "(?i)system_prompt\\s*(\\+?=)\\s*f['\"][^\\n]*\\{(user_|req\\.|request\\.|input)"
+      - "(?i)(role\\s*[:=]\\s*['\"]system['\"][^\\n]*content[^\\n]*(\\+|\\$\\{)\\s*(req\\.|user|input))"
+    description: Directly concatenating untrusted user input into system-level LLM prompts enables instruction override and jailbreaks.
+    remediation: Keep system instructions static and pass untrusted user/external text inside isolated data delimiters.
+
+  - id: LLM02-INSECURE-OUTPUT-EXEC
+    name: Direct Execution of LLM Output (Code/Shell/DOM Sink)
+    category: OWASP-LLM-Top10
+    severity: HIGH
+    target_type: code
+    extensions: [".py", ".js", ".ts", ".html"]
+    enabled: true
+    patterns:
+      - "(?i)\\b(eval|exec|os\\.system)\\s*\\(\\s*(llm_|ai_|model_|completion|response\\.text|reply)"
+      - "(?i)\\.innerHTML\\s*=\\s*(llm_|ai_|model_|completion|reply|assistant)"
+    description: Executing or rendering raw LLM output directly in eval/exec/shell/innerHTML enables RCE or stored XSS via prompt injection.
+    remediation: Validate LLM output against strict schemas, escape HTML via textContent, and never pass raw model output to eval/exec.
+
+  - id: LLM06-EXCESSIVE-AGENCY
+    name: Unrestricted Autonomous Tool Execution Enabled
+    category: OWASP-LLM-Top10
+    severity: HIGH
+    target_type: code
+    extensions: [".py", ".js", ".ts", ".yml", ".yaml", ".env"]
+    enabled: true
+    patterns:
+      - "(?i)\\b(allow_dangerous_code|allow_dangerous_tools|auto_approve_actions|dangerously_allow_all)\\s*[:=]\\s*(true|1)\\b"
+    description: Enabling dangerous autonomous tool flags without Human-in-the-Loop approval lets prompt injection trigger destructive host actions.
+    remediation: Disable dangerous tool auto-approval flags and gate high-risk actions behind explicit HITL review and allowlists.
+
+  - id: LLM07-SYSTEM-PROMPT-LEAK
+    name: Potential System Prompt Exposure in API Response
+    category: OWASP-LLM-Top10
+    severity: MEDIUM
+    target_type: code
+    extensions: [".py", ".js", ".ts"]
+    enabled: true
+    patterns:
+      - "(?i)return\\s+\\{[^\\n]*['\"]system_prompt['\"]\\s*:"
+      - "(?i)res\\.json\\([^\\n]*system_prompt"
+    description: Returning internal system prompts in client-facing API responses leaks guardrails, internal architecture, and operational logic.
+    remediation: Exclude system prompts and internal instructions from external API payloads and error traces.
+
+  - id: LLM10-UNBOUNDED-CONSUMPTION
+    name: Missing Timeout or Unbounded Token Limit on LLM Client
+    category: OWASP-LLM-Top10
+    severity: MEDIUM
+    target_type: code
+    extensions: [".py", ".js", ".ts"]
+    enabled: true
+    patterns:
+      - "(?i)max_tokens\\s*[:=]\\s*(None|null|0|[1-9]\\d{5,})\\b"
+      - "(?i)(llm|openai|gemini|anthropic)[^\\n]*timeout\\s*[:=]\\s*(None|null|0)\\b"
+    description: Calling LLM APIs without bounded token limits or timeouts exposes services to denial-of-wallet and resource exhaustion.
+    remediation: Enforce strict max_tokens ceilings, request timeouts, and per-user rate limits on all LLM endpoints.
