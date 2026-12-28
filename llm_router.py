@@ -1,11 +1,16 @@
+import inspect
+import json
+import logging
 import os
 import re
-import json
-import inspect
-import logging
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union, get_args, get_origin
+import threading
+import time
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Type, TypeVar, Union, get_args, get_origin
+
 import httpx
 from dotenv import load_dotenv
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
 from event_bus import event_bus
 
 try:
@@ -18,12 +23,260 @@ except ImportError:
 load_dotenv()
 logger = logging.getLogger(__name__)
 
+TModel = TypeVar("TModel", bound=BaseModel)
+CircuitState = Literal["closed", "open", "half_open"]
 
-def _env_float(key: str, default: float, min_val: float = 10.0) -> float:
+_RETRYABLE_STATUS_RE = re.compile(r"\bHTTP\s+(408|425|429|500|502|503|504)\b", re.IGNORECASE)
+_NON_RETRYABLE_STATUS_RE = re.compile(r"\bHTTP\s+(400|401|403|404|405|422)\b", re.IGNORECASE)
+
+
+def _env_float(key: str, default: float, min_val: float = 10.0, max_val: Optional[float] = None) -> float:
     try:
-        return max(min_val, float(os.getenv(key) or str(default)))
+        val = float(os.getenv(key) or str(default))
     except ValueError:
-        return default
+        val = default
+    val = max(min_val, val)
+    if max_val is not None:
+        val = min(max_val, val)
+    return val
+
+
+def _env_int(key: str, default: int, min_val: int = 0, max_val: Optional[int] = None) -> int:
+    try:
+        val = int(os.getenv(key) or str(default))
+    except ValueError:
+        val = default
+    val = max(min_val, val)
+    if max_val is not None:
+        val = min(max_val, val)
+    return val
+
+
+class ToolCallPayload(BaseModel):
+    """Strict Pydantic schema for ReAct / JSON tool-call payloads."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    tool: str = Field(..., min_length=1)
+    args: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("tool")
+    @classmethod
+    def _strip_tool_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("tool name must not be blank")
+        return cleaned
+
+    @field_validator("args", mode="before")
+    @classmethod
+    def _coerce_none_args(cls, value: Any) -> Any:
+        if value is None:
+            return {}
+        return value
+
+
+class ProviderMetrics(BaseModel):
+    """Per-provider latency, error, retry, and circuit-breaker telemetry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    requests: int = 0
+    successes: int = 0
+    failures: int = 0
+    retries: int = 0
+    circuit_trips: int = 0
+    consecutive_failures: int = 0
+    total_latency_ms: float = 0.0
+    avg_latency_ms: float = 0.0
+    last_latency_ms: Optional[float] = None
+    last_error: Optional[str] = None
+    circuit_state: CircuitState = "closed"
+    circuit_open_until: Optional[float] = None
+
+
+class LLMRouterStatus(BaseModel):
+    """Validated status snapshot exposed by LLMRouter.get_status()."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    primary_provider: str
+    active_chain: List[str] = Field(default_factory=list)
+    last_provider_used: str = "none"
+    fallback_events: int = 0
+    freellm_model: Optional[str] = None
+    gemini_model: Optional[str] = None
+    custom_url_configured: bool = False
+    circuit_breaker: Dict[str, Any] = Field(default_factory=dict)
+    provider_metrics: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+
+
+class ProviderCircuitBreaker:
+    """Thread-safe per-provider circuit breaker with latency and error tracking."""
+
+    def __init__(
+        self,
+        failure_threshold: int = 3,
+        recovery_seconds: float = 60.0,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.failure_threshold = max(1, int(failure_threshold))
+        self.recovery_seconds = max(1.0, float(recovery_seconds))
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._metrics: Dict[str, ProviderMetrics] = {}
+
+    def configure(self, failure_threshold: int, recovery_seconds: float) -> None:
+        with self._lock:
+            self.failure_threshold = max(1, int(failure_threshold))
+            self.recovery_seconds = max(1.0, float(recovery_seconds))
+
+    def _ensure_entry(self, provider: str) -> ProviderMetrics:
+        entry = self._metrics.get(provider)
+        if entry is None:
+            entry = ProviderMetrics()
+            self._metrics[provider] = entry
+        return entry
+
+    def allow_request(self, provider: str) -> bool:
+        with self._lock:
+            entry = self._ensure_entry(provider)
+            if entry.circuit_state == "open":
+                now = self._clock()
+                if entry.circuit_open_until is not None and now >= entry.circuit_open_until:
+                    entry.circuit_state = "half_open"
+                    entry.circuit_open_until = None
+                    return True
+                return False
+            return True
+
+    def record_retry(self, provider: str) -> None:
+        with self._lock:
+            entry = self._ensure_entry(provider)
+            entry.retries += 1
+
+    def record_success(self, provider: str, latency_ms: float) -> None:
+        latency = round(max(0.0, float(latency_ms)), 2)
+        with self._lock:
+            entry = self._ensure_entry(provider)
+            entry.requests += 1
+            entry.successes += 1
+            entry.consecutive_failures = 0
+            entry.last_error = None
+            entry.last_latency_ms = latency
+            entry.total_latency_ms = round(entry.total_latency_ms + latency, 2)
+            entry.avg_latency_ms = round(entry.total_latency_ms / entry.requests, 2)
+            entry.circuit_state = "closed"
+            entry.circuit_open_until = None
+
+    def record_failure(self, provider: str, error: str, latency_ms: float = 0.0) -> bool:
+        """Records a provider failure. Returns True if this failure tripped the circuit open."""
+        latency = round(max(0.0, float(latency_ms)), 2)
+        with self._lock:
+            entry = self._ensure_entry(provider)
+            entry.requests += 1
+            entry.failures += 1
+            entry.consecutive_failures += 1
+            entry.last_error = str(error)[:300]
+            entry.last_latency_ms = latency
+            entry.total_latency_ms = round(entry.total_latency_ms + latency, 2)
+            entry.avg_latency_ms = round(entry.total_latency_ms / entry.requests, 2)
+
+            tripped = False
+            if entry.circuit_state == "half_open" or entry.consecutive_failures >= self.failure_threshold:
+                entry.circuit_state = "open"
+                entry.circuit_open_until = round(self._clock() + self.recovery_seconds, 3)
+                entry.circuit_trips += 1
+                tripped = True
+            return tripped
+
+    def get_state(self, provider: str) -> CircuitState:
+        with self._lock:
+            entry = self._ensure_entry(provider)
+            if entry.circuit_state == "open" and entry.circuit_open_until is not None:
+                if self._clock() >= entry.circuit_open_until:
+                    return "half_open"
+            return entry.circuit_state
+
+    def get_metrics(self, provider: str) -> Dict[str, Any]:
+        with self._lock:
+            entry = self._ensure_entry(provider)
+            data = entry.model_dump()
+            if data["circuit_state"] == "open" and data["circuit_open_until"] is not None:
+                remaining = max(0.0, round(data["circuit_open_until"] - self._clock(), 2))
+                data["cooldown_remaining_s"] = remaining
+                if remaining == 0.0:
+                    data["circuit_state"] = "half_open"
+            else:
+                data["cooldown_remaining_s"] = 0.0
+            return data
+
+    def get_all_metrics(self) -> Dict[str, Dict[str, Any]]:
+        with self._lock:
+            providers = list(self._metrics.keys())
+        return {provider: self.get_metrics(provider) for provider in providers}
+
+    def reset(self, provider: Optional[str] = None) -> None:
+        with self._lock:
+            if provider is None:
+                self._metrics.clear()
+            else:
+                self._metrics.pop(provider, None)
+
+
+def is_retryable_error(exc: Exception) -> bool:
+    """Determines whether an LLM provider exception is transient and worth retrying."""
+    if isinstance(exc, (httpx.TimeoutException, httpx.ConnectError, httpx.NetworkError, TimeoutError, ConnectionError)):
+        return True
+    if isinstance(exc, ValueError):
+        return False
+
+    msg = str(exc)
+    if _NON_RETRYABLE_STATUS_RE.search(msg):
+        return False
+    if _RETRYABLE_STATUS_RE.search(msg):
+        return True
+
+    lower = msg.lower()
+    transient_markers = (
+        "rate limit",
+        "too many requests",
+        "temporarily unavailable",
+        "service unavailable",
+        "bad gateway",
+        "gateway timeout",
+        "timed out",
+        "connection reset",
+        "overloaded",
+    )
+    return any(marker in lower for marker in transient_markers)
+
+
+def extract_json_payload(text: str) -> Any:
+    """Extracts and parses a JSON object or array from raw LLM text or fenced code blocks."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        raise ValueError("Empty LLM response; expected JSON payload.")
+
+    candidates: List[str] = [cleaned]
+    fenced = re.findall(r"```(?:json)?\s*([\{\[].*?[\}\]])\s*```", cleaned, flags=re.DOTALL)
+    candidates.extend(fenced)
+
+    for open_ch, close_ch in (("{", "}"), ("[", "]")):
+        start = cleaned.find(open_ch)
+        end = cleaned.rfind(close_ch)
+        if start != -1 and end > start:
+            candidates.append(cleaned[start : end + 1])
+
+    last_err: Optional[Exception] = None
+    for cand in candidates:
+        try:
+            return json.loads(cand)
+        except json.JSONDecodeError as err:
+            last_err = err
+            continue
+
+    raise ValueError(f"Could not parse valid JSON from LLM response: {last_err}") from last_err
 
 
 def _summarize_tool_result(result: object) -> str:
@@ -134,13 +387,14 @@ def _extract_react_tool_call(text: str, valid_tool_names: set[str]) -> Optional[
             obj = json.loads(cand)
         except json.JSONDecodeError:
             continue
-        if isinstance(obj, dict) and isinstance(obj.get("tool"), str):
-            tool_name = obj["tool"].strip()
-            if tool_name in valid_tool_names:
-                raw_args = obj.get("args", {})
-                if not isinstance(raw_args, dict):
-                    raw_args = {}
-                return tool_name, raw_args
+        if not isinstance(obj, dict) or "tool" not in obj:
+            continue
+        try:
+            payload = ToolCallPayload.model_validate(obj)
+        except ValidationError:
+            continue
+        if payload.tool in valid_tool_names:
+            return payload.tool, payload.args
     return None
 
 
@@ -188,13 +442,21 @@ class LLMRouter:
       1. `freellmapi` — Any OpenAI-compatible /v1/chat/completions endpoint
       2. `custom_http` — Any custom HTTP POST LLM endpoint configurable via .env / Web Setup
       3. `gemini` — Google Gemini API (google-genai SDK)
-    Supports live hot-reload from Web Setup UI without server restart.
+    Includes exponential backoff retry, per-provider circuit breaker, latency/error telemetry,
+    strict Pydantic schema validation, and live hot-reload from Web Setup UI without server restart.
     """
 
-    def __init__(self):
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        sleeper: Callable[[float], None] = time.sleep,
+    ):
+        self._clock = clock
+        self._sleeper = sleeper
         self.last_provider_used: str = "none"
         self.fallback_events: int = 0
         self.last_provider_error: Optional[str] = None
+        self.circuit_breaker = ProviderCircuitBreaker(clock=clock)
         self.reload()
 
     def reload(self) -> Dict[str, Any]:
@@ -206,6 +468,14 @@ class LLMRouter:
             self.fallback_order.insert(0, self.primary_provider)
 
         self.timeout: float = _env_float("LLM_TIMEOUT_SECONDS", 90.0, min_val=10.0)
+
+        # Retry & circuit-breaker settings
+        self.max_retries: int = _env_int("LLM_MAX_RETRIES", 2, min_val=0, max_val=5)
+        self.retry_base_delay: float = _env_float("LLM_RETRY_BASE_DELAY", 0.5, min_val=0.0, max_val=10.0)
+        self.retry_max_delay: float = _env_float("LLM_RETRY_MAX_DELAY", 8.0, min_val=0.1, max_val=30.0)
+        cb_threshold = _env_int("LLM_CB_FAILURE_THRESHOLD", 3, min_val=1, max_val=20)
+        cb_recovery = _env_float("LLM_CB_RECOVERY_SECONDS", 60.0, min_val=1.0, max_val=3600.0)
+        self.circuit_breaker.configure(failure_threshold=cb_threshold, recovery_seconds=cb_recovery)
 
         # OpenAI-compatible (freellmapi)
         self.freellm_base_url: str = (os.getenv("FREELLM_BASE_URL") or "").strip().rstrip("/")
@@ -250,17 +520,52 @@ class LLMRouter:
                 chain.append(norm)
         return chain
 
+    def get_provider_metrics(self, provider: Optional[str] = None) -> Dict[str, Any]:
+        if provider is not None:
+            return self.circuit_breaker.get_metrics(provider)
+        return self.circuit_breaker.get_all_metrics()
+
+    def reset_circuit_breaker(self, provider: Optional[str] = None) -> None:
+        self.circuit_breaker.reset(provider)
+
     def get_status(self) -> Dict[str, Any]:
         chain = self.get_active_chain()
-        return {
-            "primary_provider": self.primary_provider,
-            "active_chain": chain,
-            "last_provider_used": self.last_provider_used,
-            "fallback_events": self.fallback_events,
-            "freellm_model": self.freellm_model if "freellmapi" in chain else None,
-            "gemini_model": self.gemini_model if "gemini" in chain else None,
-            "custom_url_configured": bool(self.custom_url),
-        }
+        status = LLMRouterStatus(
+            primary_provider=self.primary_provider,
+            active_chain=chain,
+            last_provider_used=self.last_provider_used,
+            fallback_events=self.fallback_events,
+            freellm_model=self.freellm_model if "freellmapi" in chain else None,
+            gemini_model=self.gemini_model if "gemini" in chain else None,
+            custom_url_configured=bool(self.custom_url),
+            circuit_breaker={
+                "failure_threshold": self.circuit_breaker.failure_threshold,
+                "recovery_seconds": self.circuit_breaker.recovery_seconds,
+                "max_retries": self.max_retries,
+                "retry_base_delay": self.retry_base_delay,
+                "retry_max_delay": self.retry_max_delay,
+            },
+            provider_metrics=self.circuit_breaker.get_all_metrics(),
+        )
+        return status.model_dump()
+
+    def _call_with_retry(self, provider: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+        """Executes a provider call with bounded exponential backoff on transient errors."""
+        attempt = 0
+        while True:
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                if attempt >= self.max_retries or not is_retryable_error(exc):
+                    raise
+                delay = min(self.retry_max_delay, self.retry_base_delay * (2**attempt))
+                attempt += 1
+                self.circuit_breaker.record_retry(provider)
+                logger.warning(
+                    f"[LLMRouter] Transient error on '{provider}' (retry {attempt}/{self.max_retries} in {delay:.2f}s): {exc}"
+                )
+                if delay > 0:
+                    self._sleeper(delay)
 
     def _execute_tool(
         self,
@@ -311,7 +616,7 @@ class LLMRouter:
             return f"{self.freellm_base_url}/chat/completions"
         return f"{self.freellm_base_url}/v1/chat/completions"
 
-    def _call_freellm_chat(
+    def _post_freellm_chat(
         self,
         messages: List[Dict[str, Any]],
         temperature: float = 0.2,
@@ -339,6 +644,20 @@ class LLMRouter:
         if resp.status_code >= 400:
             raise RuntimeError(f"freellmapi HTTP {resp.status_code}: {resp.text[:240]}")
         return resp.json()
+
+    def _call_freellm_chat(
+        self,
+        messages: List[Dict[str, Any]],
+        temperature: float = 0.2,
+        openai_tools: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        return self._call_with_retry(
+            "freellmapi",
+            self._post_freellm_chat,
+            messages,
+            temperature,
+            openai_tools,
+        )
 
     def _run_freellm_loop(
         self,
@@ -430,7 +749,7 @@ class LLMRouter:
         final_data = self._call_freellm_chat(messages, temperature=temperature)
         return _auto_extract_text(final_data).strip(), sorted(set(tools_called))
 
-    def _call_custom_http(self, system_instruction: str, prompt_text: str) -> str:
+    def _post_custom_http(self, system_instruction: str, prompt_text: str) -> str:
         headers = {"Content-Type": "application/json"}
         if self.custom_api_key:
             prefix = f"{self.custom_auth_prefix} " if self.custom_auth_prefix else ""
@@ -460,6 +779,14 @@ class LLMRouter:
             if extracted is not None:
                 return extracted.strip()
         return _auto_extract_text(data).strip()
+
+    def _call_custom_http(self, system_instruction: str, prompt_text: str) -> str:
+        return self._call_with_retry(
+            "custom_http",
+            self._post_custom_http,
+            system_instruction,
+            prompt_text,
+        )
 
     def _run_custom_http_loop(
         self,
@@ -496,6 +823,15 @@ class LLMRouter:
         transcript.append("USER:\nWrite your final concise Markdown security report now (no tool calls).")
         return self._call_custom_http(sys_prompt, "\n\n".join(transcript)), sorted(set(tools_called))
 
+    def _call_gemini_generate(self, contents: Any, config: Any) -> Any:
+        return self._call_with_retry(
+            "gemini",
+            self._gemini_client.models.generate_content,
+            model=self.gemini_model,
+            contents=contents,
+            config=config,
+        )
+
     def _run_gemini_loop(
         self,
         agent_name: str,
@@ -524,11 +860,7 @@ class LLMRouter:
         ]
 
         for step_idx in range(1, max_tool_steps + 1):
-            response = self._gemini_client.models.generate_content(
-                model=self.gemini_model,
-                contents=contents,
-                config=config,
-            )
+            response = self._call_gemini_generate(contents=contents, config=config)
             function_calls = response.function_calls
             if not function_calls or not tools:
                 return (response.text or f"{agent_name} completed with no output.").strip(), sorted(set(tools_called))
@@ -550,8 +882,7 @@ class LLMRouter:
                 )
             contents.append(genai_types.Content(role="user", parts=tool_response_parts))
 
-        summary_resp = self._gemini_client.models.generate_content(
-            model=self.gemini_model,
+        summary_resp = self._call_gemini_generate(
             contents=contents
             + [
                 genai_types.Content(
@@ -583,17 +914,33 @@ class LLMRouter:
             )
 
         errors: List[str] = []
+        attempted = 0
         for idx, provider in enumerate(chain):
-            try:
-                if idx > 0:
-                    self.fallback_events += 1
-                    event_bus.emit(
-                        event_type="llm_fallback",
-                        source="LLMRouter",
-                        message=f"Falling back to provider `{provider}` for {agent_name}...",
-                        level="warn",
-                    )
+            if not self.circuit_breaker.allow_request(provider):
+                err_str = f"{provider}: circuit breaker open"
+                errors.append(err_str)
+                event_bus.emit(
+                    event_type="llm_circuit_open",
+                    source="LLMRouter",
+                    message=f"Skipping provider `{provider}` for {agent_name} (circuit breaker open).",
+                    level="warn",
+                    meta={"provider": provider, "agent": agent_name},
+                )
+                logger.warning(f"[LLMRouter] Skipping '{provider}' for {agent_name}: circuit breaker is OPEN.")
+                continue
 
+            if idx > 0:
+                self.fallback_events += 1
+                event_bus.emit(
+                    event_type="llm_fallback",
+                    source="LLMRouter",
+                    message=f"Falling back to provider `{provider}` for {agent_name}...",
+                    level="warn",
+                )
+
+            attempted += 1
+            start_ts = self._clock()
+            try:
                 if provider == "freellmapi":
                     text, called = self._run_freellm_loop(
                         agent_name, system_instruction, prompt, tools, max_tool_steps, temperature, on_activity
@@ -609,16 +956,30 @@ class LLMRouter:
                 else:
                     raise ValueError(f"Unknown LLM provider: {provider}")
 
+                elapsed_ms = (self._clock() - start_ts) * 1000.0
+                self.circuit_breaker.record_success(provider, elapsed_ms)
                 self.last_provider_used = provider
                 self.last_provider_error = None
                 return text, called, provider
 
             except Exception as exc:
+                elapsed_ms = (self._clock() - start_ts) * 1000.0
+                tripped = self.circuit_breaker.record_failure(provider, str(exc), elapsed_ms)
                 err_str = f"{provider}: {exc}"
                 errors.append(err_str)
                 self.last_provider_error = err_str
                 logger.warning(f"[LLMRouter] Provider '{provider}' failed for {agent_name}: {exc}")
+                if tripped:
+                    event_bus.emit(
+                        event_type="llm_circuit_tripped",
+                        source="LLMRouter",
+                        message=f"Circuit breaker OPENED for `{provider}` after repeated failures.",
+                        level="warn",
+                        meta={"provider": provider, "recovery_seconds": self.circuit_breaker.recovery_seconds},
+                    )
 
+        if attempted == 0:
+            raise RuntimeError("All configured LLM providers have open circuit breakers -> " + " | ".join(errors))
         raise RuntimeError("All configured LLM providers failed -> " + " | ".join(errors))
 
     def generate_text(
@@ -638,6 +999,58 @@ class LLMRouter:
             on_activity=None,
         )
         return text, provider
+
+    def generate_structured(
+        self,
+        agent_name: str,
+        system_instruction: str,
+        prompt: str,
+        schema: Type[TModel],
+        temperature: float = 0.1,
+        max_repair_attempts: int = 1,
+    ) -> Tuple[TModel, str]:
+        """Generates LLM output and validates it strictly against a Pydantic v2 BaseModel schema."""
+        schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        strict_system = (
+            f"{system_instruction}\n\n"
+            "OUTPUT CONTRACT:\n"
+            "Reply ONLY with valid JSON that strictly conforms to this JSON Schema "
+            "(no extra commentary outside JSON):\n"
+            f"{schema_json}"
+        )
+
+        current_prompt = prompt
+        last_error: Optional[Exception] = None
+        last_provider = "none"
+
+        for attempt in range(max(0, max_repair_attempts) + 1):
+            raw_text, provider = self.generate_text(
+                agent_name=agent_name,
+                system_instruction=strict_system,
+                prompt=current_prompt,
+                temperature=temperature,
+            )
+            last_provider = provider
+            try:
+                parsed = extract_json_payload(raw_text)
+                validated = schema.model_validate(parsed)
+                return validated, provider
+            except (ValueError, ValidationError) as exc:
+                last_error = exc
+                logger.warning(
+                    f"[LLMRouter] Schema validation failed for {agent_name} (attempt {attempt + 1}): {exc}"
+                )
+                if attempt >= max(0, max_repair_attempts):
+                    break
+                current_prompt = (
+                    f"Your previous response failed strict JSON schema validation:\n{exc}\n\n"
+                    f"Previous output:\n{raw_text[:2000]}\n\n"
+                    "Return ONLY corrected valid JSON conforming strictly to the required schema."
+                )
+
+        raise ValueError(
+            f"Structured output validation failed for {agent_name} via {last_provider}: {last_error}"
+        ) from last_error
 
     def test_connection(self) -> Dict[str, Any]:
         try:
