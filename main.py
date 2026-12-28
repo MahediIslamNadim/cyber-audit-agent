@@ -1,11 +1,13 @@
 import os
 import json
+import time
 import asyncio
+from collections import Counter
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from dotenv import load_dotenv
 from database import (
@@ -39,7 +41,7 @@ from auth import (
 )
 from config_manager import get_safe_config, save_config_updates
 from daily_scheduler import daily_scheduler, check_for_code_updates, apply_code_update
-from event_bus import event_bus
+from event_bus import configure_structured_logging, event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
 from sarif_export import build_sarif_report
@@ -52,6 +54,7 @@ from action_executor import (
 from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
+configure_structured_logging()
 orchestrator = MultiAgentOrchestrator()
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
@@ -101,6 +104,7 @@ class CopilotChatPayload(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_structured_logging()
     init_db()
     bootstrap_admin_user()
     event_bus.set_loop(asyncio.get_running_loop())
@@ -117,7 +121,29 @@ app = FastAPI(title="Cybersecurity Multi-Agent Audit Platform", lifespan=lifespa
 templates = Jinja2Templates(directory="templates")
 
 
-# --- Public Health Check (for Uptime Monitors / Nginx / systemd) ---
+@app.middleware("http")
+async def record_http_metrics(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - started) * 1000.0
+    if request.url.path != "/metrics":
+        event_bus.record_http_request(request.method, request.url.path, response.status_code, duration_ms)
+    return response
+
+
+def _build_findings_trend() -> Dict[str, Any]:
+    recent = get_recent_findings(limit=50)
+    sev_counts = Counter((f.get("severity") or "INFO").upper() for f in recent)
+    for sev in ("HIGH", "MEDIUM", "LOW", "INFO"):
+        sev_counts.setdefault(sev, 0)
+    return {
+        "recent_reports_sampled": len(recent),
+        "by_severity": dict(sev_counts),
+        "issue_counts": get_bug_issue_counts(),
+    }
+
+
+# --- Public Health Check & Observability Metrics ---
 
 @app.get("/health")
 async def health_check():
@@ -127,6 +153,32 @@ async def health_check():
         "iterations": orchestrator.iteration,
         "llm_providers_ready": len(llm_router.get_active_chain()),
     }
+
+
+@app.get("/metrics")
+async def get_metrics(
+    request: Request,
+    format: Optional[str] = None,
+    user: dict = Depends(require_auth),
+):
+    health = {
+        "status": "ok",
+        "orchestrator_state": orchestrator.state,
+        "iterations": orchestrator.iteration,
+        "llm_providers_ready": len(llm_router.get_active_chain()),
+    }
+    snapshot = event_bus.get_metrics_snapshot(
+        health=health,
+        findings_trend=_build_findings_trend(),
+    )
+    accept = (request.headers.get("accept") or "").lower()
+    wants_prometheus = (format or "").strip().lower() == "prometheus" or "text/plain" in accept
+    if wants_prometheus:
+        return PlainTextResponse(
+            content=event_bus.render_prometheus_text(snapshot),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
+    return snapshot
 
 
 # --- Web Pages ---
@@ -326,7 +378,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +427,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +522,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +563,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
