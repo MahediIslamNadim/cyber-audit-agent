@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -127,6 +128,34 @@ def init_db() -> None:
             cursor.execute("ALTER TABLE findings ADD COLUMN tools_used TEXT DEFAULT ''")
         if "agent_breakdown" not in existing_cols:
             cursor.execute("ALTER TABLE findings ADD COLUMN agent_breakdown TEXT DEFAULT ''")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS action_audit_chain (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action_id INTEGER NOT NULL,
+                event_type TEXT NOT NULL,
+                action_type TEXT NOT NULL,
+                target TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                client_ip TEXT DEFAULT '',
+                status TEXT NOT NULL,
+                details TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                prev_hash TEXT NOT NULL,
+                entry_hash TEXT NOT NULL
+            )
+        """)
+
+        cursor.execute("PRAGMA table_info(pending_actions)")
+        pa_cols = {row[1] for row in cursor.fetchall()}
+        if "rollback_status" not in pa_cols:
+            cursor.execute("ALTER TABLE pending_actions ADD COLUMN rollback_status TEXT DEFAULT ''")
+        if "rolled_back_by" not in pa_cols:
+            cursor.execute("ALTER TABLE pending_actions ADD COLUMN rolled_back_by TEXT DEFAULT ''")
+        if "rolled_back_at" not in pa_cols:
+            cursor.execute("ALTER TABLE pending_actions ADD COLUMN rolled_back_at TEXT DEFAULT ''")
+        if "rollback_output" not in pa_cols:
+            cursor.execute("ALTER TABLE pending_actions ADD COLUMN rollback_output TEXT DEFAULT ''")
 
 
 def save_finding(
@@ -638,4 +667,202 @@ def update_pending_action_status(
             WHERE id = ?
             """,
             (status[:30], decided_by[:80], execution_output[:2000], now, action_id),
+        )
+
+
+# --- Tamper-Evident Hash-Chained Action Audit Log & Rollback Helpers ---
+
+GENESIS_HASH = "GENESIS"
+
+
+def compute_audit_entry_hash(
+    prev_hash: str,
+    action_id: int,
+    event_type: str,
+    action_type: str,
+    target: str,
+    actor: str,
+    client_ip: str,
+    status: str,
+    details: str,
+    created_at: str,
+) -> str:
+    """Computes deterministic SHA-256 hash linking an audit record to prev_hash."""
+    canonical = json.dumps(
+        {
+            "prev_hash": prev_hash,
+            "action_id": int(action_id),
+            "event_type": event_type,
+            "action_type": action_type,
+            "target": target,
+            "actor": actor,
+            "client_ip": client_ip,
+            "status": status,
+            "details": details,
+            "created_at": created_at,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def append_action_audit_log(
+    action_id: int,
+    event_type: str,
+    action_type: str,
+    target: str,
+    actor: str,
+    status: str,
+    client_ip: str = "",
+    details: str = "",
+) -> Dict[str, Any]:
+    """Appends an immutable, SHA-256 hash-chained entry to action_audit_chain."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    clean_event = (event_type or "unknown")[:40]
+    clean_type = (action_type or "unknown")[:40]
+    clean_target = (target or "")[:120]
+    clean_actor = (actor or "system")[:80]
+    clean_ip = (client_ip or "")[:64]
+    clean_status = (status or "unknown")[:40]
+    clean_details = (details or "")[:2000]
+
+    with _db_conn() as conn:
+        cursor = conn.cursor()
+        last_row = cursor.execute(
+            "SELECT entry_hash FROM action_audit_chain ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        prev_hash = str(last_row[0]) if last_row else GENESIS_HASH
+        entry_hash = compute_audit_entry_hash(
+            prev_hash=prev_hash,
+            action_id=int(action_id),
+            event_type=clean_event,
+            action_type=clean_type,
+            target=clean_target,
+            actor=clean_actor,
+            client_ip=clean_ip,
+            status=clean_status,
+            details=clean_details,
+            created_at=now,
+        )
+        cursor.execute(
+            """
+            INSERT INTO action_audit_chain (
+                action_id, event_type, action_type, target, actor,
+                client_ip, status, details, created_at, prev_hash, entry_hash
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(action_id),
+                clean_event,
+                clean_type,
+                clean_target,
+                clean_actor,
+                clean_ip,
+                clean_status,
+                clean_details,
+                now,
+                prev_hash,
+                entry_hash,
+            ),
+        )
+        entry_id = int(cursor.lastrowid)
+
+    return {
+        "id": entry_id,
+        "action_id": int(action_id),
+        "event_type": clean_event,
+        "action_type": clean_type,
+        "target": clean_target,
+        "actor": clean_actor,
+        "client_ip": clean_ip,
+        "status": clean_status,
+        "details": clean_details,
+        "created_at": now,
+        "prev_hash": prev_hash,
+        "entry_hash": entry_hash,
+    }
+
+
+def get_action_audit_chain(
+    limit: int = 100,
+    action_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Returns recent hash-chained action audit records (newest first)."""
+    with _db_conn(row_factory=True) as conn:
+        if action_id is not None:
+            cursor = conn.execute(
+                "SELECT * FROM action_audit_chain WHERE action_id = ? ORDER BY id DESC LIMIT ?",
+                (int(action_id), limit),
+            )
+        else:
+            cursor = conn.execute(
+                "SELECT * FROM action_audit_chain ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def verify_action_audit_chain() -> Dict[str, Any]:
+    """Verifies cryptographic integrity of the entire action_audit_chain table."""
+    with _db_conn(row_factory=True) as conn:
+        rows = conn.execute("SELECT * FROM action_audit_chain ORDER BY id ASC").fetchall()
+
+    expected_prev = GENESIS_HASH
+    for row in rows:
+        rec = dict(row)
+        if rec["prev_hash"] != expected_prev:
+            return {
+                "valid": False,
+                "total_entries": len(rows),
+                "broken_at_id": rec["id"],
+                "error": f"Broken chain link at entry #{rec['id']}: prev_hash mismatch.",
+            }
+        recomputed = compute_audit_entry_hash(
+            prev_hash=rec["prev_hash"],
+            action_id=rec["action_id"],
+            event_type=rec["event_type"],
+            action_type=rec["action_type"],
+            target=rec["target"],
+            actor=rec["actor"],
+            client_ip=rec["client_ip"],
+            status=rec["status"],
+            details=rec["details"],
+            created_at=rec["created_at"],
+        )
+        if rec["entry_hash"] != recomputed:
+            return {
+                "valid": False,
+                "total_entries": len(rows),
+                "broken_at_id": rec["id"],
+                "error": f"Tampered payload detected at entry #{rec['id']}: entry_hash mismatch.",
+            }
+        expected_prev = rec["entry_hash"]
+
+    return {
+        "valid": True,
+        "total_entries": len(rows),
+        "broken_at_id": None,
+        "error": None,
+        "head_hash": expected_prev if rows else GENESIS_HASH,
+    }
+
+
+def mark_action_rolled_back(
+    action_id: int,
+    rollback_status: str,
+    rolled_back_by: str,
+    rollback_output: str = "",
+) -> None:
+    """Records rollback outcome metadata on a pending_actions row."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with _db_conn() as conn:
+        conn.execute(
+            """
+            UPDATE pending_actions
+            SET rollback_status = ?, rolled_back_by = ?, rolled_back_at = ?, rollback_output = ?
+            WHERE id = ?
+            """,
+            (rollback_status[:30], rolled_back_by[:80], now, rollback_output[:2000], int(action_id)),
         )
