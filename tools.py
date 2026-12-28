@@ -3,7 +3,8 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Dict, Any, List
-from database import get_regex_patterns
+from database import get_active_engagement, get_regex_patterns
+from scope_guard import scope_guard
 from rule_engine import rule_engine
 from action_executor import propose_high_risk_action
 from threat_intel import check_dependency_cves, check_ip_reputation
@@ -214,6 +215,24 @@ def check_top_processes() -> Dict[str, Any]:
         return {"error": f"Could not inspect processes: {exc}"}
 
 
+
+def verify_redteam_scope(
+    target: str,
+    target_type: str = "auto",
+    action: str = "recon",
+    destructive: bool = False,
+) -> Dict[str, Any]:
+    """Verify whether a target and action are authorized under the active Red Team Scope/RoE policy."""
+    decision = scope_guard.check_target(
+        target=target,
+        target_type=target_type,
+        action=action,
+        destructive=destructive,
+        consume_rate_limit=False,
+        actor="AgentTool",
+    )
+    return decision.to_dict()
+
 def propose_remediation_action(
     action_type: str,
     target: str,
@@ -224,6 +243,20 @@ def propose_remediation_action(
     Propose a high-risk defensive remediation action for Human-in-the-Loop approval.
     Allowed action_type: 'block_ip', 'reload_nginx', 'kill_process'.
     """
+    if action_type == "block_ip" and get_active_engagement():
+        decision = scope_guard.check_target(
+            target=target,
+            target_type="ip",
+            action="block_ip",
+            destructive=True,
+            actor="ServerMonitorAgent",
+        )
+        if not decision.allowed:
+            return {
+                "queued": False,
+                "error": f"[RoE BLOCKED] Cannot propose block_ip for '{target}': {decision.reason}",
+                "roe_decision": decision.to_dict(),
+            }
     return propose_high_risk_action(
         action_type=action_type,
         target=target,
@@ -244,6 +277,7 @@ CODE_AUDIT_TOOLS = [
     list_available_tools,
     ensure_tool_installed,
     run_security_tool,
+    verify_redteam_scope,
 ]
 
 SERVER_MONITOR_TOOLS = [
@@ -256,12 +290,14 @@ SERVER_MONITOR_TOOLS = [
     list_available_tools,
     ensure_tool_installed,
     run_security_tool,
+    verify_redteam_scope,
 ]
 
 THREAT_INTEL_TOOLS = [
     check_dependency_cves,
     check_ip_reputation,
     scan_logs_with_yaml_rules,
+    verify_redteam_scope,
 ]
 
 AGENT_TOOLS = list({fn.__name__: fn for fn in (CODE_AUDIT_TOOLS + SERVER_MONITOR_TOOLS + THREAT_INTEL_TOOLS)}.values())
