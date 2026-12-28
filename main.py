@@ -24,16 +24,24 @@ from auth import (
     COOKIE_NAME,
     authenticate_user,
     bootstrap_admin_user,
+    check_copilot_rate_limit,
     check_login_rate_limit,
+    check_ws_connect_rate_limit,
+    check_ws_message_rate_limit,
     clear_failed_logins,
     create_access_token,
+    extract_token_from_request,
     get_client_ip,
     get_jwt_expire_minutes,
     get_optional_user,
+    get_websocket_client_ip,
     hash_password,
     is_cookie_secure,
     record_failed_login,
     require_auth,
+    revoke_token,
+    revoke_user_tokens,
+    rotate_access_token,
     verify_password,
     verify_websocket_auth,
 )
@@ -53,6 +61,21 @@ from agents.orchestrator import MultiAgentOrchestrator
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+
+MAX_COPILOT_MESSAGE_CHARS = 4000
+MAX_WS_MESSAGE_BYTES = 1024
+
+SECURITY_CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "connect-src 'self' ws: wss:; "
+    "font-src 'self' data:; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
 You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
@@ -117,6 +140,36 @@ app = FastAPI(title="Cybersecurity Multi-Agent Audit Platform", lifespan=lifespa
 templates = Jinja2Templates(directory="templates")
 
 
+def _set_auth_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_cookie_secure(),
+        max_age=get_jwt_expire_minutes() * 60,
+        path="/",
+    )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    response.headers.setdefault("Content-Security-Policy", SECURITY_CSP_POLICY)
+
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    if request.url.scheme == "https" or forwarded_proto == "https" or is_cookie_secure():
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+    return response
+
+
 # --- Public Health Check (for Uptime Monitors / Nginx / systemd) ---
 
 @app.get("/health")
@@ -165,6 +218,7 @@ async def api_login(payload: LoginPayload, request: Request, response: Response)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Too many failed login attempts. Try again in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
         )
 
     user = authenticate_user(payload.username, payload.password)
@@ -178,17 +232,7 @@ async def api_login(payload: LoginPayload, request: Request, response: Response)
 
     clear_failed_logins(client_ip)
     token = create_access_token(username=user["username"], role=user["role"])
-    max_age = get_jwt_expire_minutes() * 60
-
-    response.set_cookie(
-        key=COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        secure=is_cookie_secure(),
-        max_age=max_age,
-        path="/",
-    )
+    _set_auth_cookie(response, token)
     log_auth_event(user["username"], "login", client_ip, "success")
     return {
         "status": "authenticated",
@@ -199,9 +243,40 @@ async def api_login(payload: LoginPayload, request: Request, response: Response)
     }
 
 
+@app.post("/api/auth/refresh")
+async def api_refresh_token(request: Request, response: Response):
+    token = extract_token_from_request(request)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required. Please log in.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    rotated = rotate_access_token(token)
+    if not rotated:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token is invalid, expired, or revoked.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    new_token, user = rotated
+    _set_auth_cookie(response, new_token)
+    log_auth_event(user["username"], "token_refresh", get_client_ip(request), "success")
+    return {
+        "status": "refreshed",
+        "username": user["username"],
+        "role": user["role"],
+        "access_token": new_token,
+        "token_type": "bearer",
+    }
+
+
 @app.post("/api/auth/logout")
 async def api_logout(request: Request, response: Response):
+    token = extract_token_from_request(request)
     user = get_optional_user(request)
+    if token:
+        revoke_token(token)
     if user:
         log_auth_event(user["username"], "logout", get_client_ip(request), "success")
     response.delete_cookie(key=COOKIE_NAME, path="/")
@@ -217,6 +292,7 @@ async def api_me(user: dict = Depends(require_auth)):
 async def api_change_password(
     payload: ChangePasswordPayload,
     request: Request,
+    response: Response,
     user: dict = Depends(require_auth),
 ):
     if len(payload.new_password) < 8:
@@ -236,8 +312,15 @@ async def api_change_password(
         )
 
     update_user_password(user["username"], hash_password(payload.new_password))
+    revoke_user_tokens(user["username"])
+    fresh_token = create_access_token(username=user["username"], role=user["role"])
+    _set_auth_cookie(response, fresh_token)
     log_auth_event(user["username"], "change_password", get_client_ip(request), "success")
-    return {"status": "password_updated"}
+    return {
+        "status": "password_updated",
+        "access_token": fresh_token,
+        "token_type": "bearer",
+    }
 
 
 # --- Daily Update & Maintenance Endpoints ---
@@ -271,11 +354,27 @@ async def api_apply_update(request: Request, user: dict = Depends(require_auth))
 @app.post("/api/copilot/chat")
 async def api_copilot_chat(
     payload: CopilotChatPayload,
+    request: Request,
     user: dict = Depends(require_auth),
 ):
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_copilot_rate_limit(f"{user['username']}:{client_ip}")
+    if not allowed:
+        log_auth_event(user["username"], "copilot:chat", client_ip, "rate_limited")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Copilot rate limit exceeded. Try again in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
     question = (payload.message or "").strip()
     if not question:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Message cannot be empty.")
+    if len(question) > MAX_COPILOT_MESSAGE_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Message exceeds maximum length of {MAX_COPILOT_MESSAGE_CHARS} characters.",
+        )
 
     issues = get_bug_issues(limit=15)
     patterns = get_learned_patterns(limit=10)
@@ -326,7 +425,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +474,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +569,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +610,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -642,12 +741,19 @@ async def get_status(user: dict = Depends(require_auth)):
 
 @app.websocket("/ws/live")
 async def websocket_live_stream(websocket: WebSocket):
+    client_ip = get_websocket_client_ip(websocket)
+    conn_allowed, _ = check_ws_connect_rate_limit(client_ip)
+    if not conn_allowed:
+        await websocket.close(code=1008, reason="Rate limit exceeded")
+        return
+
     user = verify_websocket_auth(websocket)
     if not user:
         await websocket.close(code=1008, reason="Authentication required")
         return
 
     await event_bus.connect(websocket)
+    ws_msg_key = f"{user['username']}:{client_ip}"
     try:
         await websocket.send_json(
             event_bus.build_event(
@@ -668,6 +774,13 @@ async def websocket_live_stream(websocket: WebSocket):
         )
         while True:
             msg = await websocket.receive_text()
+            if len(msg.encode("utf-8")) > MAX_WS_MESSAGE_BYTES:
+                await websocket.close(code=1009, reason="Message too large")
+                break
+            msg_allowed, _ = check_ws_message_rate_limit(ws_msg_key)
+            if not msg_allowed:
+                await websocket.close(code=1008, reason="WebSocket message rate limit exceeded")
+                break
             if msg == "ping":
                 await websocket.send_text("pong")
             elif msg == "clear":
