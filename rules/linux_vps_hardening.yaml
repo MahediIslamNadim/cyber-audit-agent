@@ -1,0 +1,75 @@
+rules:
+  - id: VPS-SSH-ROOT-LOGIN
+    name: SSH Root Login Enabled
+    category: VPS-Hardening
+    severity: HIGH
+    target_type: code
+    extensions: [".conf", ".cfg", ".sh", ".yml", ".yaml", ".txt"]
+    enabled: true
+    patterns:
+      - "(?im)^\\s*PermitRootLogin\\s+yes\\b"
+    description: Allowing direct SSH login as root significantly increases brute-force and credential-stuffing takeover risk.
+    remediation: Set 'PermitRootLogin no' in /etc/ssh/sshd_config and use a non-root sudo user with SSH keys.
+
+  - id: VPS-SSH-PASSWORD-AUTH
+    name: SSH Password or Empty Password Authentication Enabled
+    category: VPS-Hardening
+    severity: MEDIUM
+    target_type: code
+    extensions: [".conf", ".cfg", ".sh", ".yml", ".yaml", ".txt"]
+    enabled: true
+    patterns:
+      - "(?im)^\\s*PasswordAuthentication\\s+yes\\b"
+      - "(?im)^\\s*PermitEmptyPasswords\\s+yes\\b"
+    description: Password-based or empty-password SSH authentication exposes the VPS to automated credential attacks.
+    remediation: Disable password logins ('PasswordAuthentication no', 'PermitEmptyPasswords no') and enforce Ed25519 SSH keys.
+
+  - id: VPS-NGINX-AUTOINDEX
+    name: Nginx Directory Listing or Version Leakage Enabled
+    category: VPS-Hardening
+    severity: MEDIUM
+    target_type: code
+    extensions: [".conf", ".nginx", ".sh"]
+    enabled: true
+    patterns:
+      - "(?im)^\\s*autoindex\\s+on\\s*;"
+      - "(?im)^\\s*server_tokens\\s+on\\s*;"
+    description: Enabling autoindex exposes directory contents, and server_tokens reveals exact Nginx versions to attackers.
+    remediation: Set 'autoindex off;' and 'server_tokens off;' in your Nginx configuration.
+
+  - id: VPS-NGINX-WEAK-TLS
+    name: Deprecated TLS/SSL Protocols Configured in Nginx
+    category: VPS-Hardening
+    severity: HIGH
+    target_type: code
+    extensions: [".conf", ".nginx", ".sh"]
+    enabled: true
+    patterns:
+      - "(?im)^\\s*ssl_protocols\\s+[^;\\n]*\\b(SSLv2|SSLv3|TLSv1(\\s|;)|TLSv1\\.1)\\b"
+    description: Legacy SSL/TLS versions (SSLv2, SSLv3, TLS 1.0, TLS 1.1) are vulnerable to downgrade and cryptographic attacks.
+    remediation: Restrict Nginx to 'ssl_protocols TLSv1.2 TLSv1.3;' with modern AEAD cipher suites.
+
+  - id: VPS-SYSTEMD-ROOT-PRIVILEGE
+    name: Systemd Service Running as Root or With Dangerous Capabilities
+    category: VPS-Hardening
+    severity: HIGH
+    target_type: code
+    extensions: [".service", ".conf", ".sh"]
+    enabled: true
+    patterns:
+      - "(?im)^\\s*User\\s*=\\s*root\\s*$"
+      - "(?im)^\\s*AmbientCapabilities\\s*=.*\\bCAP_SYS_ADMIN\\b"
+    description: Running application services as root or with CAP_SYS_ADMIN turns any app compromise into full host takeover.
+    remediation: Run services under a dedicated unprivileged user with NoNewPrivileges=true and ProtectSystem=strict.
+
+  - id: VPS-SUDOERS-NOPASSWD-ALL
+    name: Unrestricted Passwordless Sudo (NOPASSWD ALL)
+    category: VPS-Hardening
+    severity: HIGH
+    target_type: code
+    extensions: [".conf", ".sh", ".txt", ".sudoers", ".yml", ".yaml"]
+    enabled: true
+    patterns:
+      - "(?im)NOPASSWD\\s*:\\s*ALL\\b"
+    description: Granting NOPASSWD:ALL allows any compromised process under that user to escalate to root silently.
+    remediation: Restrict sudoers entries to the exact absolute binary paths required by the service.

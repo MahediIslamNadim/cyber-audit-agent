@@ -1,0 +1,63 @@
+rules:
+  - id: SC-PIP-EXTRA-INDEX-URL
+    name: Python Dependency Confusion Risk (--extra-index-url)
+    category: Supply-Chain
+    severity: HIGH
+    target_type: code
+    extensions: [".txt", ".ini", ".conf", ".sh", ".yml", ".yaml", ".toml"]
+    enabled: true
+    patterns:
+      - "(?i)--extra-index-url\\s+"
+      - "(?im)^\\s*extra-index-url\\s*="
+    description: Using pip --extra-index-url searches public PyPI alongside private registries, enabling dependency confusion attacks.
+    remediation: Use --index-url pointing to a single private proxy registry or pin packages with --require-hashes.
+
+  - id: SC-PIP-UNPINNED-VCS
+    name: Unpinned Git VCS Dependency (Mutable Branch/HTTP)
+    category: Supply-Chain
+    severity: MEDIUM
+    target_type: code
+    extensions: [".txt", ".sh", ".toml", ".yml", ".yaml"]
+    enabled: true
+    patterns:
+      - "(?i)git\\+http://"
+      - "(?i)git\\+https://[^\\s@#]+@(main|master|HEAD)\\b"
+    description: Pulling dependencies over unencrypted git+http or mutable branch names allows silent upstream code tampering.
+    remediation: Use HTTPS and pin VCS dependencies to an immutable full 40-character Git commit SHA.
+
+  - id: SC-NPM-INSECURE-REGISTRY
+    name: Insecure NPM Registry or Disabled Strict SSL
+    category: Supply-Chain
+    severity: HIGH
+    target_type: code
+    extensions: []
+    enabled: true
+    patterns:
+      - "(?im)^\\s*registry\\s*=\\s*http://"
+      - "(?im)^\\s*strict-ssl\\s*=\\s*false\\b"
+    description: Fetching Node.js packages over plain HTTP or disabling strict-ssl allows MitM package injection.
+    remediation: Enforce HTTPS package registries and keep 'strict-ssl=true' with lockfile integrity checks.
+
+  - id: SC-CURL-PIPE-SHELL
+    name: Unverified Remote Script Piped Directly to Shell
+    category: Supply-Chain
+    severity: HIGH
+    target_type: code
+    extensions: [".sh", ".yml", ".yaml", ".py", ".txt"]
+    enabled: true
+    patterns:
+      - "(?i)\\b(curl|wget)\\b[^\\n|]+\\|\\s*(sudo\\s+)?(ba|z|da)?sh\\b"
+    description: Piping remote scripts directly into a shell executes unverified code and is a common supply-chain compromise vector.
+    remediation: Download the script first, verify its SHA-256 checksum or GPG signature, inspect it, and then execute.
+
+  - id: SC-GHA-UNPINNED-ACTION
+    name: GitHub Actions Workflow Using Mutable Branch/Tag Ref
+    category: Supply-Chain
+    severity: MEDIUM
+    target_type: code
+    extensions: [".yml", ".yaml"]
+    enabled: true
+    patterns:
+      - "(?im)^\\s*(?:-\\s+)?uses\\s*:\\s*[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@(main|master|latest)\\b"
+    description: Referencing third-party GitHub Actions by mutable branch names allows compromised upstream repos to hijack CI/CD pipelines.
+    remediation: Pin GitHub Actions to a full 40-character immutable commit SHA (e.g., actions/checkout@<sha>).
