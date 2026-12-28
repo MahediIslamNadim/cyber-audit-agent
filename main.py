@@ -50,6 +50,12 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from mitre_cvss_engine import (
+    build_attack_matrix_summary,
+    calculate_cvss_v31,
+    calculate_exploitability_priority,
+    enrich_findings_batch,
+)
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -97,6 +103,29 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+
+class CVSSScorePayload(BaseModel):
+    vector: str
+    internet_facing: bool = False
+    known_exploited: bool = False
+    poc_available: bool = False
+
+
+class FindingEnrichItem(BaseModel):
+    title: str
+    description: str = ""
+    category: str = ""
+    severity: str = "MEDIUM"
+    cwe: str = ""
+    cvss_vector: Optional[str] = None
+    internet_facing: bool = False
+    known_exploited: bool = False
+    poc_available: bool = False
+
+
+class EnrichFindingsPayload(BaseModel):
+    findings: List[FindingEnrichItem]
 
 
 @asynccontextmanager
@@ -326,7 +355,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +404,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +499,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +540,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -635,6 +664,76 @@ async def get_status(user: dict = Depends(require_auth)):
         "telegram_min_severity": telegram_notifier.min_severity,
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
+    }
+
+
+# --- Red Team MITRE ATT&CK & CVSS v3.1 Scoring Engine (RT-3) ---
+
+@app.post("/api/redteam/cvss/score")
+async def score_cvss_vector(
+    payload: CVSSScorePayload,
+    user: dict = Depends(require_auth),
+):
+    try:
+        cvss_result = calculate_cvss_v31(payload.vector)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    priority = calculate_exploitability_priority(
+        cvss_result,
+        internet_facing=payload.internet_facing,
+        known_exploited=payload.known_exploited,
+        poc_available=payload.poc_available,
+    )
+    return {
+        "cvss": cvss_result.to_dict(),
+        "exploitability_priority": priority,
+        "scored_by": user["username"],
+    }
+
+
+@app.post("/api/redteam/findings/enrich")
+async def enrich_redteam_findings(
+    payload: EnrichFindingsPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    raw_items = [item.model_dump() for item in payload.findings]
+    try:
+        enriched = enrich_findings_batch(raw_items)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    summary = build_attack_matrix_summary(enriched)
+    event_bus.emit(
+        event_type="mitre_cvss_scored",
+        source="MitreCvssEngine",
+        message=f"Enriched {len(enriched)} finding(s); max CVSS {summary['max_cvss']}",
+        level="info",
+        meta={"total_findings": len(enriched), "max_cvss": summary["max_cvss"]},
+    )
+    log_auth_event(
+        user["username"],
+        "redteam_mitre_cvss_enrich",
+        get_client_ip(request),
+        f"Enriched {len(enriched)} finding(s), max CVSS={summary['max_cvss']}",
+    )
+    return {"findings": enriched, "matrix_summary": summary}
+
+
+@app.get("/api/redteam/mitre/matrix")
+async def get_mitre_attack_matrix(
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    bounded_limit = max(1, min(limit, 200))
+    issues = get_bug_issues(limit=bounded_limit)
+    enriched = enrich_findings_batch(issues)
+    summary = build_attack_matrix_summary(enriched)
+    return {
+        "matrix_summary": summary,
+        "top_findings": enriched[:10],
+        "requested_by": user["username"],
     }
 
 
