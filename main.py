@@ -50,6 +50,7 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_toolchain import list_toolchain_profiles, run_redteam_tool
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -97,6 +98,17 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+
+class RedTeamToolRunPayload(BaseModel):
+    tool_name: str
+    target: str
+    extra_args: Optional[List[str]] = None
+    allowed_targets: Optional[List[str]] = None
+    excluded_targets: Optional[List[str]] = None
+    timeout_seconds: Optional[int] = None
+    approved: bool = False
+    approval_ref: Optional[str] = None
 
 
 @asynccontextmanager
@@ -326,7 +338,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +387,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +482,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +523,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +648,52 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Safe Red Team Toolchain Wrapper Endpoints (RT-5) ---
+
+@app.get("/api/redteam/tools")
+async def get_redteam_tools(user: dict = Depends(require_auth)):
+    return {
+        "tools": list_toolchain_profiles(),
+        "requested_by": user["username"],
+    }
+
+
+@app.post("/api/redteam/tools/run")
+async def execute_redteam_tool(
+    payload: RedTeamToolRunPayload,
+    request: Request,
+    response: Response,
+    user: dict = Depends(require_auth),
+):
+    try:
+        result = await asyncio.to_thread(
+            run_redteam_tool,
+            payload.tool_name,
+            payload.target,
+            extra_args=payload.extra_args,
+            allowed_targets=payload.allowed_targets,
+            excluded_targets=payload.excluded_targets,
+            timeout_seconds=payload.timeout_seconds,
+            approved=payload.approved,
+            approval_ref=payload.approval_ref,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    res_dict = result.to_dict()
+    log_auth_event(
+        user["username"],
+        f"redteam_tool:{payload.tool_name}",
+        get_client_ip(request),
+        f"target={payload.target} status={result.status}",
+    )
+    if result.status == "BLOCKED":
+        raise HTTPException(status_code=403, detail=result.summary)
+    if result.status == "APPROVAL_REQUIRED":
+        response.status_code = status.HTTP_202_ACCEPTED
+    return res_dict
 
 
 # --- Protected WebSocket Live Stream ---
