@@ -3,221 +3,282 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Setup &amp; Configuration — Cybersecurity AI Agent</title>
+  <title>Setup &amp; Configuration — Cyber Audit Agent</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --card: #121933;
-      --border: #243055;
-      --text: #e6ecff;
-      --muted: #93a3c7;
-      --green: #22c55e;
-      --yellow: #f59e0b;
-      --red: #ef4444;
-      --blue: #3b82f6;
-      --purple: #a855f7;
+      --bg: #070b14;
+      --surface: #0e1526;
+      --surface-2: #141e33;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.25);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #0ea5e9;
+      --accent-soft: rgba(14, 165, 233, 0.14);
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.14);
+      --warn: #f59e0b;
+      --danger: #f43f5e;
+      --danger-soft: rgba(244, 63, 94, 0.14);
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: var(--bg); color: var(--text); padding: 24px; max-width: 1050px; margin: 0 auto; }
-    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 22px; }
-    h1 { font-size: 1.45rem; }
-    .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
-    .nav-group { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-    a.btn-link, button {
-      padding: 9px 16px;
-      border-radius: 8px;
-      font-weight: 600;
-      font-size: 0.88rem;
-      cursor: pointer;
-      text-decoration: none;
-      border: none;
-      color: #fff;
-      transition: opacity 0.2s;
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding-bottom: 92px;
     }
-    a.btn-link:hover, button:hover { opacity: 0.88; }
-    .btn-back { background: #1e294b; border: 1px solid var(--border); }
-    .btn-save { background: var(--green); }
-    .btn-purple { background: var(--purple); }
-    .btn-blue { background: var(--blue); }
-    .btn-logout { background: rgba(239, 68, 68, 0.18); border: 1px solid var(--red); color: #fca5a5; }
-    .toast {
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(7, 11, 20, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      display: grid; place-items: center;
+      font-weight: 800; font-size: 13px; color: #030712;
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; }
+    .brand p { font-size: 12px; color: var(--muted); }
+    .top-actions { display: flex; align-items: center; gap: 10px; }
+    .container { max-width: 1040px; margin: 24px auto; padding: 0 20px; display: grid; gap: 20px; }
+    .banner {
       display: none;
-      padding: 12px 16px;
-      border-radius: 10px;
-      margin-bottom: 18px;
-      font-size: 0.9rem;
-      border: 1px solid var(--green);
-      background: rgba(34, 197, 94, 0.15);
-      color: #86efac;
-    }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
+      padding: 14px 16px;
       border-radius: 12px;
-      padding: 20px;
-      margin-bottom: 20px;
+      font-size: 13px;
+      line-height: 1.5;
+      border: 1px solid var(--border);
     }
-    .card-header {
+    .banner.show { display: block; }
+    .banner.ok { background: var(--success-soft); border-color: rgba(16, 185, 129, 0.35); color: #a7f3d0; }
+    .banner.err { background: var(--danger-soft); border-color: rgba(244, 63, 94, 0.35); color: #fecdd3; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+    }
+    .card-head {
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 18px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
       flex-wrap: wrap;
-      gap: 10px;
     }
-    .card-title { font-size: 1.08rem; font-weight: 700; }
-    .hint { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-    .field { margin-bottom: 12px; }
-    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
-    input[type="text"], input[type="password"], input[type="number"], select {
-      width: 100%;
-      padding: 9px 11px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #090e1d;
-      color: var(--text);
-      font-size: 0.9rem;
-      outline: none;
+    .card-head h2 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+    .card-head p { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+    .subhead {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 18px 0 12px;
     }
-    input:focus, select:focus { border-color: var(--blue); }
-    .checkbox-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 9px 11px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #090e1d;
-      font-size: 0.88rem;
-      cursor: pointer;
-    }
-    .checkbox-row input { width: auto; }
-    .secret-badge {
-      display: inline-block;
-      margin-left: 6px;
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    label { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10.5px;
       padding: 2px 7px;
       border-radius: 999px;
-      font-size: 0.7rem;
-      font-weight: 700;
+      background: var(--success-soft);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.3);
     }
-    .secret-set { background: rgba(34, 197, 94, 0.2); color: #4ade80; }
-    .secret-empty { background: rgba(147, 163, 199, 0.2); color: var(--muted); }
-    .divider { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
-    .actions-bar {
-      position: sticky;
-      bottom: 16px;
-      background: rgba(18, 25, 51, 0.96);
+    input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 9px;
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 18px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13.5px;
+      outline: none;
+    }
+    input:focus, select:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.14);
+    }
+    .inline-row { display: flex; gap: 8px; align-items: center; }
+    .inline-row input { flex: 1; }
+    .check-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 12px; }
+    .check-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .check-item input { accent-color: var(--accent); width: 15px; height: 15px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: #1c2942; border-color: rgba(148, 163, 184, 0.4); }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #030712; }
+    .btn-primary:hover { background: #38bdf8; border-color: #38bdf8; }
+    .btn-success { background: var(--success); border-color: var(--success); color: #030712; }
+    .btn-success:hover { background: #34d399; }
+    .btn-danger { background: transparent; border-color: rgba(244, 63, 94, 0.4); color: #fda4af; }
+    .btn-danger:hover { background: var(--danger-soft); }
+    .btn-sm { padding: 6px 11px; font-size: 12px; }
+    .models-tray {
+      display: none;
+      margin-top: 10px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #0a1020;
+      border: 1px solid var(--border);
+    }
+    .models-tray.show { display: block; }
+    .models-tray-head { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    .model-chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 150px; overflow-y: auto; }
+    .chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: #cbd5e1;
+      cursor: pointer;
+    }
+    .chip:hover { border-color: var(--accent); color: #7dd3fc; }
+    details.advanced { margin-top: 14px; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; background: rgba(15, 23, 42, 0.45); }
+    details.advanced summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+    details.advanced[open] summary { margin-bottom: 12px; color: var(--text); }
+    .sticky-save {
+      position: fixed;
+      bottom: 0; left: 0; right: 0;
+      z-index: 30;
+      background: rgba(14, 21, 38, 0.94);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      padding: 12px 24px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      flex-wrap: wrap;
       gap: 12px;
-      backdrop-filter: blur(8px);
+      flex-wrap: wrap;
     }
+    .chain-info { font-size: 12.5px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   </style>
 </head>
 <body>
-  <header>
-    <div>
-      <h1>Web Setup &amp; Configuration</h1>
-      <div class="sub">Configure LLM providers, Threat Intel, audit targets, Telegram alerts &amp; security live from the browser</div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">CA</div>
+      <div>
+        <h1>Setup &amp; Live Configuration</h1>
+        <p>Hot-reload LLM routing, rate-limit protection, Telegram alerts &amp; security</p>
+      </div>
     </div>
-    <div class="nav-group">
-      <a href="/" class="btn-link btn-back">&larr; Back to Dashboard</a>
-      <button class="btn-logout" onclick="logout()">Logout ({{ user.username }})</button>
+    <div class="top-actions">
+      <a href="/" class="btn">&larr; Dashboard</a>
+      <button type="button" class="btn btn-danger" onclick="logout()">Logout ({{ user.username }})</button>
     </div>
   </header>
 
-  <div id="toastBox" class="toast"></div>
+  <main class="container">
+    <div id="statusBanner" class="banner"></div>
 
-  <form id="setupForm" onsubmit="saveAllSettings(event)">
     <!-- 1. Universal LLM Router -->
-    <div class="card">
-      <div class="card-header">
+    <section class="card">
+      <div class="card-head">
         <div>
-          <div class="card-title">1. Universal LLM Router Setup</div>
-          <div class="hint">Connect your self-hosted <code>freellmapi</code> VPS, custom HTTP endpoint, or Gemini API with automatic fallback.</div>
+          <h2>1. Universal LLM Router</h2>
+          <p>Connect your self-hosted freellmapi VPS, custom HTTP endpoint, or Gemini API with automatic fallback.</p>
         </div>
-        <button type="button" class="btn-purple" onclick="testLLM()">Test LLM Connection</button>
+        <button type="button" class="btn btn-primary" onclick="testLLM()">Test LLM Connection</button>
       </div>
 
-      <div class="grid-2">
+      <div class="grid">
         <div class="field">
-          <label for="LLM_PROVIDER">Primary LLM Provider</label>
+          <label for="LLM_PROVIDER">Primary Provider</label>
           <select id="LLM_PROVIDER">
             <option value="freellmapi">freellmapi (OpenAI-Compatible /v1/chat/completions)</option>
-            <option value="custom_http">custom_http (Custom HTTP POST Endpoint)</option>
-            <option value="gemini">gemini (Google Gemini API)</option>
+            <option value="gemini">Google Gemini API</option>
+            <option value="custom_http">Custom HTTP POST Endpoint</option>
           </select>
         </div>
         <div class="field">
           <label for="LLM_FALLBACK_ORDER">Fallback Order (comma-separated)</label>
-          <input id="LLM_FALLBACK_ORDER" type="text" placeholder="freellmapi,custom_http,gemini" />
+          <input id="LLM_FALLBACK_ORDER" type="text" placeholder="freellmapi,gemini" />
+        </div>
+        <div class="field">
+          <label for="LLM_TIMEOUT_SECONDS">Request Timeout (seconds)</label>
+          <input id="LLM_TIMEOUT_SECONDS" type="number" min="10" max="600" />
         </div>
       </div>
 
-      <hr class="divider" />
-      <div style="font-weight: 700; font-size: 0.92rem; margin-bottom: 10px; color: #c084fc;">A. Self-Hosted freellmapi / OpenAI-Compatible</div>
-      <div class="grid-2">
+      <div class="subhead">A. Self-Hosted freellmapi / OpenAI-Compatible</div>
+      <div class="grid">
         <div class="field">
-          <label for="FREELLM_BASE_URL">Base URL (e.g. http://your-vps:8000/v1)</label>
-          <input id="FREELLM_BASE_URL" type="text" placeholder="http://your-freellm-vps:8000/v1" />
+          <label for="FREELLM_BASE_URL">Base URL</label>
+          <input id="FREELLM_BASE_URL" type="text" placeholder="https://your-freellm-host/v1" />
         </div>
         <div class="field">
           <label for="FREELLM_MODEL">Model Name</label>
-          <input id="FREELLM_MODEL" type="text" placeholder="gpt-4o-mini" />
+          <div class="inline-row">
+            <input id="FREELLM_MODEL" type="text" placeholder="e.g. llama-3.3-70b-versatile" />
+            <button type="button" class="btn btn-sm" onclick="fetchModels()">Fetch Models</button>
+          </div>
         </div>
         <div class="field">
-          <label for="FREELLM_API_KEY">API Key <span id="badge_FREELLM_API_KEY" class="secret-badge secret-empty">NOT SET</span></label>
+          <label for="FREELLM_API_KEY">API Key <span id="badge_FREELLM_API_KEY" class="badge" style="display:none"></span></label>
           <input id="FREELLM_API_KEY" type="password" placeholder="Leave blank to keep existing key" autocomplete="off" />
         </div>
-        <div class="field">
-          <label>Tool Calling Mode</label>
-          <label class="checkbox-row">
-            <input id="FREELLM_NATIVE_TOOLS" type="checkbox" />
-            <span>Use Native OpenAI Tool Calling (unchecked = Universal ReAct JSON)</span>
-          </label>
-        </div>
       </div>
 
-      <hr class="divider" />
-      <div style="font-weight: 700; font-size: 0.92rem; margin-bottom: 10px; color: #60a5fa;">B. Custom HTTP POST Endpoint (Optional)</div>
-      <div class="grid-2">
-        <div class="field">
-          <label for="CUSTOM_LLM_URL">Endpoint URL</label>
-          <input id="CUSTOM_LLM_URL" type="text" placeholder="https://your-llm.example.com/api/chat" />
-        </div>
-        <div class="field">
-          <label for="CUSTOM_LLM_API_KEY">API Key / Token <span id="badge_CUSTOM_LLM_API_KEY" class="secret-badge secret-empty">NOT SET</span></label>
-          <input id="CUSTOM_LLM_API_KEY" type="password" placeholder="Leave blank to keep existing key" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label for="CUSTOM_LLM_PROMPT_FIELD">JSON Prompt Field Name</label>
-          <input id="CUSTOM_LLM_PROMPT_FIELD" type="text" placeholder="prompt" />
-        </div>
-        <div class="field">
-          <label for="CUSTOM_LLM_SYSTEM_FIELD">JSON System Field Name (blank = merge into prompt)</label>
-          <input id="CUSTOM_LLM_SYSTEM_FIELD" type="text" placeholder="system" />
-        </div>
-        <div class="field">
-          <label for="CUSTOM_LLM_RESPONSE_PATH">JSON Response Path (blank = auto-detect)</label>
-          <input id="CUSTOM_LLM_RESPONSE_PATH" type="text" placeholder="e.g. data.text" />
-        </div>
-        <div class="field">
-          <label for="CUSTOM_LLM_MODEL">Custom Model Field (optional)</label>
-          <input id="CUSTOM_LLM_MODEL" type="text" placeholder="optional model name" />
-        </div>
+      <div id="modelsTray" class="models-tray">
+        <div id="modelsTrayHead" class="models-tray-head">Available models from freellmapi (click to select):</div>
+        <div id="modelChips" class="model-chips"></div>
       </div>
 
-      <hr class="divider" />
-      <div style="font-weight: 700; font-size: 0.92rem; margin-bottom: 10px; color: #4ade80;">C. Google Gemini API (Fallback / Primary)</div>
-      <div class="grid-2">
+      <div class="check-grid">
+        <label class="check-item">
+          <input id="FREELLM_NATIVE_TOOLS" type="checkbox" />
+          <span>Use Native OpenAI Tool Calling (keep OFF for ReAct JSON compatibility)</span>
+        </label>
+      </div>
+
+      <div class="subhead">B. Google Gemini API (Optional Fallback)</div>
+      <div class="grid">
         <div class="field">
-          <label for="GEMINI_API_KEY">Gemini API Key <span id="badge_GEMINI_API_KEY" class="secret-badge secret-empty">NOT SET</span></label>
+          <label for="GEMINI_API_KEY">Gemini API Key <span id="badge_GEMINI_API_KEY" class="badge" style="display:none"></span></label>
           <input id="GEMINI_API_KEY" type="password" placeholder="Leave blank to keep existing key" autocomplete="off" />
         </div>
         <div class="field">
@@ -225,175 +286,132 @@
           <input id="GEMINI_MODEL" type="text" placeholder="gemini-2.5-flash" />
         </div>
       </div>
-    </div>
 
-    <!-- 2. Audit Target, Sub-Agents & Loop -->
-    <div class="card">
-      <div class="card-header">
+      <details class="advanced">
+        <summary>C. Custom HTTP POST LLM Endpoint (Advanced / Optional)</summary>
+        <div class="grid">
+          <div class="field"><label for="CUSTOM_LLM_URL">Endpoint URL</label><input id="CUSTOM_LLM_URL" type="text" /></div>
+          <div class="field"><label for="CUSTOM_LLM_API_KEY">API Key <span id="badge_CUSTOM_LLM_API_KEY" class="badge" style="display:none"></span></label><input id="CUSTOM_LLM_API_KEY" type="password" placeholder="Leave blank to keep existing" /></div>
+          <div class="field"><label for="CUSTOM_LLM_AUTH_HEADER">Auth Header</label><input id="CUSTOM_LLM_AUTH_HEADER" type="text" /></div>
+          <div class="field"><label for="CUSTOM_LLM_AUTH_PREFIX">Auth Prefix</label><input id="CUSTOM_LLM_AUTH_PREFIX" type="text" /></div>
+          <div class="field"><label for="CUSTOM_LLM_PROMPT_FIELD">Prompt JSON Field</label><input id="CUSTOM_LLM_PROMPT_FIELD" type="text" /></div>
+          <div class="field"><label for="CUSTOM_LLM_SYSTEM_FIELD">System JSON Field</label><input id="CUSTOM_LLM_SYSTEM_FIELD" type="text" /></div>
+          <div class="field"><label for="CUSTOM_LLM_MODEL">Model Field Value</label><input id="CUSTOM_LLM_MODEL" type="text" /></div>
+          <div class="field"><label for="CUSTOM_LLM_RESPONSE_PATH">Response JSON Path</label><input id="CUSTOM_LLM_RESPONSE_PATH" type="text" /></div>
+        </div>
+      </details>
+    </section>
+
+    <!-- 2. Continuous Loop & Rate-Limit Protection -->
+    <section class="card">
+      <div class="card-head">
         <div>
-          <div class="card-title">2. Audit Target, Multi-Agent Toggles &amp; Threat Intelligence</div>
-          <div class="hint">Control target directories, loop timing, active sub-agents, and live CVE / IP Threat Intel.</div>
+          <h2>2. Multi-Agent Loop &amp; Rate-Limit Protection</h2>
+          <p>Tune cycle intervals and active agents to avoid free-tier HTTP 429 quota exhaustion.</p>
         </div>
+        <button type="button" class="btn btn-sm" onclick="applyFreeTierPreset()">Apply Free-Tier Safe Preset (300s / 120s / 4 steps)</button>
       </div>
 
-      <div class="grid-2">
-        <div class="field">
-          <label for="TARGET_AUDIT_DIR">Target Source Code Directory</label>
-          <input id="TARGET_AUDIT_DIR" type="text" placeholder="./sample_code" />
-        </div>
-        <div class="field">
-          <label for="RULES_DIR">Custom YAML Rules Directory</label>
-          <input id="RULES_DIR" type="text" placeholder="./rules" />
-        </div>
-        <div class="field">
-          <label for="LOOP_DELAY_SECONDS">Delay Between Cycles (seconds)</label>
-          <input id="LOOP_DELAY_SECONDS" type="number" min="2" max="86400" />
-        </div>
-        <div class="field">
-          <label for="ERROR_RETRY_SECONDS">Error Retry Backoff (seconds)</label>
-          <input id="ERROR_RETRY_SECONDS" type="number" min="5" max="3600" />
-        </div>
-        <div class="field">
-          <label for="MAX_TOOL_STEPS">Max Tool Steps Per Agent Cycle</label>
-          <input id="MAX_TOOL_STEPS" type="number" min="1" max="15" />
-        </div>
-        <div class="field">
-          <label for="ABUSEIPDB_API_KEY">AbuseIPDB API Key (Optional) <span id="badge_ABUSEIPDB_API_KEY" class="secret-badge secret-empty">NOT SET</span></label>
-          <input id="ABUSEIPDB_API_KEY" type="password" placeholder="Optional — OSV.dev CVE scan works with no key" autocomplete="off" />
-        </div>
+      <div class="grid">
+        <div class="field"><label for="TARGET_AUDIT_DIR">Target Audit Directory</label><input id="TARGET_AUDIT_DIR" type="text" /></div>
+        <div class="field"><label for="LOOP_DELAY_SECONDS">Cycle Delay (seconds)</label><input id="LOOP_DELAY_SECONDS" type="number" min="2" max="86400" /></div>
+        <div class="field"><label for="ERROR_RETRY_SECONDS">Base Error Retry (seconds)</label><input id="ERROR_RETRY_SECONDS" type="number" min="5" max="3600" /></div>
+        <div class="field"><label for="MAX_TOOL_STEPS">Max Tool Steps / Agent</label><input id="MAX_TOOL_STEPS" type="number" min="1" max="20" /></div>
+        <div class="field"><label for="RULES_DIR">YAML Rules Directory</label><input id="RULES_DIR" type="text" /></div>
+        <div class="field"><label for="TOOL_EXEC_TIMEOUT">Tool Timeout (seconds)</label><input id="TOOL_EXEC_TIMEOUT" type="number" min="5" max="600" /></div>
       </div>
 
-      <div class="grid-2" style="margin-top: 6px;">
-        <label class="checkbox-row">
-          <input id="ENABLE_CODE_AUDIT" type="checkbox" />
-          <span>Enable CodeAuditAgent</span>
-        </label>
-        <label class="checkbox-row">
-          <input id="ENABLE_SERVER_MONITOR" type="checkbox" />
-          <span>Enable ServerMonitorAgent</span>
-        </label>
-        <label class="checkbox-row">
-          <input id="ENABLE_THREAT_INTEL" type="checkbox" />
-          <span>Enable ThreatIntelAgent (Live OSV.dev CVEs + AbuseIPDB)</span>
-        </label>
-        <label class="checkbox-row">
-          <input id="AUTO_INSTALL_TOOLS" type="checkbox" />
-          <span>Auto-Install Missing Tools (no user prompt)</span>
-        </label>
-        <label class="checkbox-row">
-          <input id="AUTO_START" type="checkbox" />
-          <span>Auto-Start Loop on VPS Boot</span>
-        </label>
+      <div class="check-grid">
+        <label class="check-item"><input id="AUTO_START" type="checkbox" /><span>Auto-start loop on boot</span></label>
+        <label class="check-item"><input id="ENABLE_CODE_AUDIT" type="checkbox" /><span>Enable CodeAuditAgent</span></label>
+        <label class="check-item"><input id="ENABLE_SERVER_MONITOR" type="checkbox" /><span>Enable ServerMonitorAgent</span></label>
+        <label class="check-item"><input id="ENABLE_THREAT_INTEL" type="checkbox" /><span>Enable ThreatIntelAgent</span></label>
+        <label class="check-item"><input id="AUTO_INSTALL_TOOLS" type="checkbox" /><span>Auto-install missing CLI tools</span></label>
       </div>
-    </div>
+    </section>
 
-    <!-- 3. Telegram Alerts & Guardrails -->
-    <div class="card">
-      <div class="card-header">
+    <!-- 3. Threat Intel, Telegram & Daily Maintenance -->
+    <section class="card">
+      <div class="card-head">
         <div>
-          <div class="card-title">3. Telegram Notifications &amp; Firewall Guardrails</div>
-          <div class="hint">Receive instant alerts on MEDIUM/HIGH findings and protect your own IP from ever being blocked.</div>
+          <h2>3. Threat Intel, Telegram Alerts &amp; Maintenance</h2>
+          <p>Configure AbuseIPDB reputation lookups, Telegram SOC alerts, and automated daily pruning.</p>
         </div>
-        <button type="button" class="btn-blue" onclick="testTelegram()">Send Test Telegram</button>
+        <button type="button" class="btn btn-sm" onclick="testTelegram()">Test Telegram</button>
       </div>
 
-      <div class="grid-2">
+      <div class="grid">
+        <div class="field"><label for="TELEGRAM_BOT_TOKEN">Telegram Bot Token <span id="badge_TELEGRAM_BOT_TOKEN" class="badge" style="display:none"></span></label><input id="TELEGRAM_BOT_TOKEN" type="password" placeholder="Leave blank to keep existing" /></div>
+        <div class="field"><label for="TELEGRAM_CHAT_ID">Telegram Chat ID</label><input id="TELEGRAM_CHAT_ID" type="text" /></div>
         <div class="field">
-          <label>Telegram Alerting</label>
-          <label class="checkbox-row">
-            <input id="TELEGRAM_ENABLED" type="checkbox" />
-            <span>Enable Telegram Bot Notifications</span>
-          </label>
-        </div>
-        <div class="field">
-          <label for="TELEGRAM_MIN_SEVERITY">Minimum Alert Severity</label>
+          <label for="TELEGRAM_MIN_SEVERITY">Telegram Min Severity</label>
           <select id="TELEGRAM_MIN_SEVERITY">
-            <option value="HIGH">HIGH Only</option>
-            <option value="MEDIUM">MEDIUM &amp; HIGH</option>
-            <option value="LOW">LOW, MEDIUM &amp; HIGH</option>
+            <option value="LOW">LOW</option>
+            <option value="MEDIUM">MEDIUM</option>
+            <option value="HIGH">HIGH</option>
+            <option value="CRITICAL">CRITICAL</option>
           </select>
         </div>
-        <div class="field">
-          <label for="TELEGRAM_BOT_TOKEN">Bot Token <span id="badge_TELEGRAM_BOT_TOKEN" class="secret-badge secret-empty">NOT SET</span></label>
-          <input id="TELEGRAM_BOT_TOKEN" type="password" placeholder="Leave blank to keep existing token" autocomplete="off" />
-        </div>
-        <div class="field">
-          <label for="TELEGRAM_CHAT_ID">Telegram Chat ID</label>
-          <input id="TELEGRAM_CHAT_ID" type="text" placeholder="e.g. 123456789" />
-        </div>
+        <div class="field"><label for="ABUSEIPDB_API_KEY">AbuseIPDB API Key <span id="badge_ABUSEIPDB_API_KEY" class="badge" style="display:none"></span></label><input id="ABUSEIPDB_API_KEY" type="password" placeholder="Leave blank to keep existing" /></div>
+        <div class="field"><label for="WHITELISTED_IPS">Whitelisted IPs (comma-separated)</label><input id="WHITELISTED_IPS" type="text" /></div>
+        <div class="field"><label for="DB_RETENTION_DAYS">DB Retention (days)</label><input id="DB_RETENTION_DAYS" type="number" min="1" max="3650" /></div>
       </div>
 
-      <div class="field">
-        <label for="WHITELISTED_IPS">Whitelisted IPs (comma-separated, never blocked by HITL actions)</label>
-        <input id="WHITELISTED_IPS" type="text" placeholder="127.0.0.1,::1" />
+      <div class="check-grid">
+        <label class="check-item"><input id="TELEGRAM_ENABLED" type="checkbox" /><span>Enable Telegram Alerts</span></label>
+        <label class="check-item"><input id="DAILY_UPDATE_ENABLED" type="checkbox" /><span>Enable Daily Maintenance Engine</span></label>
+        <label class="check-item"><input id="AUTO_PULL_DAILY_UPDATES" type="checkbox" /><span>Auto-pull Daily Git Updates</span></label>
       </div>
-    </div>
+    </section>
 
-    <div class="actions-bar">
-      <span class="hint" id="activeChainLabel">Active LLM Chain: loading...</span>
-      <button type="submit" class="btn-save">Save &amp; Apply Live (No Restart)</button>
-    </div>
-  </form>
-
-  <!-- 4. Admin Password Change -->
-  <div class="card" style="margin-top: 22px;">
-    <div class="card-header">
-      <div>
-        <div class="card-title">4. Admin Account Security</div>
-        <div class="hint">Update the password for <strong>{{ user.username }}</strong> (hashed with PBKDF2-SHA256).</div>
-      </div>
-    </div>
-    <form id="pwForm" onsubmit="changePassword(event)">
-      <div class="grid-2">
-        <div class="field">
-          <label for="current_password">Current Password</label>
-          <input id="current_password" type="password" required />
-        </div>
-        <div class="field">
-          <label for="new_password">New Password (min 8 chars)</label>
-          <input id="new_password" type="password" minlength="8" required />
+    <!-- 4. Admin Password -->
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h2>4. Admin Account Security</h2>
+          <p>Rotate your dashboard password (minimum 8 characters, PBKDF2-SHA256 hashed).</p>
         </div>
       </div>
-      <button type="submit" class="btn-blue">Update Admin Password</button>
-    </form>
-  </div>
+      <div class="grid">
+        <div class="field"><label for="curPw">Current Password</label><input id="curPw" type="password" autocomplete="current-password" /></div>
+        <div class="field"><label for="newPw">New Password</label><input id="newPw" type="password" autocomplete="new-password" /></div>
+        <div class="field" style="justify-content: flex-end;">
+          <button type="button" class="btn" onclick="changePassword()">Update Password</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="sticky-save">
+    <div id="chainInfo" class="chain-info">Active LLM Chain: loading...</div>
+    <div class="inline-row">
+      <button type="button" class="btn" onclick="testLLM()">Test LLM</button>
+      <button type="button" class="btn btn-success" onclick="saveConfig()">Save &amp; Apply Live (No Restart)</button>
+    </div>
+  </footer>
 
   <script>
-    const TEXT_FIELDS = [
-      "LLM_PROVIDER", "LLM_FALLBACK_ORDER",
-      "FREELLM_BASE_URL", "FREELLM_MODEL",
-      "CUSTOM_LLM_URL", "CUSTOM_LLM_PROMPT_FIELD", "CUSTOM_LLM_SYSTEM_FIELD",
-      "CUSTOM_LLM_RESPONSE_PATH", "CUSTOM_LLM_MODEL",
-      "GEMINI_MODEL",
-      "TARGET_AUDIT_DIR", "RULES_DIR",
-      "LOOP_DELAY_SECONDS", "ERROR_RETRY_SECONDS", "MAX_TOOL_STEPS",
-      "TELEGRAM_MIN_SEVERITY", "TELEGRAM_CHAT_ID", "WHITELISTED_IPS"
+    const TEXT_KEYS = [
+      "LLM_PROVIDER","LLM_FALLBACK_ORDER","LLM_TIMEOUT_SECONDS",
+      "FREELLM_BASE_URL","FREELLM_MODEL","GEMINI_MODEL",
+      "CUSTOM_LLM_URL","CUSTOM_LLM_AUTH_HEADER","CUSTOM_LLM_AUTH_PREFIX",
+      "CUSTOM_LLM_PROMPT_FIELD","CUSTOM_LLM_SYSTEM_FIELD","CUSTOM_LLM_MODEL","CUSTOM_LLM_RESPONSE_PATH",
+      "TARGET_AUDIT_DIR","LOOP_DELAY_SECONDS","ERROR_RETRY_SECONDS","MAX_TOOL_STEPS",
+      "RULES_DIR","TOOL_EXEC_TIMEOUT","TELEGRAM_CHAT_ID","TELEGRAM_MIN_SEVERITY",
+      "WHITELISTED_IPS","DB_RETENTION_DAYS"
+    ];
+    const SECRET_KEYS = ["FREELLM_API_KEY","GEMINI_API_KEY","CUSTOM_LLM_API_KEY","TELEGRAM_BOT_TOKEN","ABUSEIPDB_API_KEY"];
+    const BOOL_KEYS = [
+      "FREELLM_NATIVE_TOOLS","AUTO_START","ENABLE_CODE_AUDIT","ENABLE_SERVER_MONITOR",
+      "ENABLE_THREAT_INTEL","AUTO_INSTALL_TOOLS","TELEGRAM_ENABLED",
+      "DAILY_UPDATE_ENABLED","AUTO_PULL_DAILY_UPDATES"
     ];
 
-    const BOOL_FIELDS = [
-      "FREELLM_NATIVE_TOOLS",
-      "ENABLE_CODE_AUDIT", "ENABLE_SERVER_MONITOR", "ENABLE_THREAT_INTEL",
-      "AUTO_INSTALL_TOOLS", "AUTO_START", "TELEGRAM_ENABLED"
-    ];
-
-    const SECRET_FIELDS = [
-      "FREELLM_API_KEY", "CUSTOM_LLM_API_KEY", "GEMINI_API_KEY",
-      "TELEGRAM_BOT_TOKEN", "ABUSEIPDB_API_KEY"
-    ];
-
-    function showToast(msg, isError = false) {
-      const box = document.getElementById("toastBox");
-      box.textContent = msg;
-      box.style.display = "block";
-      box.style.borderColor = isError ? "var(--red)" : "var(--green)";
-      box.style.color = isError ? "#fca5a5" : "#86efac";
-      box.style.background = isError ? "rgba(239, 68, 68, 0.15)" : "rgba(34, 197, 94, 0.15)";
+    function showBanner(msg, ok = true) {
+      const b = document.getElementById("statusBanner");
+      b.textContent = msg;
+      b.className = "banner show " + (ok ? "ok" : "err");
       window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-
-    async function logout() {
-      await fetch("/api/auth/logout", { method: "POST" });
-      window.location.href = "/login";
     }
 
     async function loadConfig() {
@@ -401,107 +419,136 @@
       if (res.status === 401) { window.location.href = "/login"; return; }
       const data = await res.json();
       const cfg = data.config || {};
+      const secrets = data.secrets_status || {};
 
-      TEXT_FIELDS.forEach(k => {
+      for (const k of TEXT_KEYS) {
         const el = document.getElementById(k);
-        if (el) el.value = cfg[k] ?? "";
-      });
-
-      BOOL_FIELDS.forEach(k => {
+        if (el && cfg[k] !== undefined) el.value = cfg[k];
+      }
+      for (const k of BOOL_KEYS) {
         const el = document.getElementById(k);
-        if (el) el.checked = String(cfg[k]).toLowerCase() === "true";
-      });
-
-      SECRET_FIELDS.forEach(k => {
-        const el = document.getElementById(k);
-        if (el) el.value = "";
-        const badge = document.getElementById(`badge_${k}`);
-        if (badge) {
-          const isSet = data.secrets_set && data.secrets_set[k];
-          const preview = data.secrets_preview && data.secrets_preview[k];
-          badge.textContent = isSet ? `SAVED (${preview})` : "NOT SET";
-          badge.className = `secret-badge ${isSet ? "secret-set" : "secret-empty"}`;
+        if (el && cfg[k] !== undefined) el.checked = String(cfg[k]).toLowerCase() === "true";
+      }
+      for (const k of SECRET_KEYS) {
+        const badge = document.getElementById("badge_" + k);
+        if (badge && secrets[k] && secrets[k].configured) {
+          badge.textContent = "SAVED (" + secrets[k].masked + ")";
+          badge.style.display = "inline-block";
         }
-      });
-
+      }
       const chain = (data.llm_status && data.llm_status.active_chain) || [];
-      document.getElementById("activeChainLabel").textContent =
-        chain.length ? `Active LLM Chain: ${chain.join(" -> ")}` : "Active LLM Chain: None configured yet";
+      document.getElementById("chainInfo").textContent = "Active LLM Chain: " + (chain.length ? chain.join(" -> ") : "none");
     }
 
-    async function saveAllSettings(e) {
-      e.preventDefault();
+    function applyFreeTierPreset() {
+      document.getElementById("LOOP_DELAY_SECONDS").value = "300";
+      document.getElementById("ERROR_RETRY_SECONDS").value = "120";
+      document.getElementById("MAX_TOOL_STEPS").value = "4";
+      showBanner("Free-Tier Safe Preset applied (Loop: 300s, Retry: 120s, Max Steps: 4). Click 'Save & Apply Live' to persist.", true);
+    }
+
+    async function saveConfig() {
       const payload = {};
-      TEXT_FIELDS.forEach(k => {
+      for (const k of TEXT_KEYS) {
         const el = document.getElementById(k);
         if (el) payload[k] = el.value.trim();
-      });
-      BOOL_FIELDS.forEach(k => {
+      }
+      for (const k of BOOL_KEYS) {
         const el = document.getElementById(k);
-        if (el) payload[k] = el.checked;
-      });
-      SECRET_FIELDS.forEach(k => {
+        if (el) payload[k] = el.checked ? "true" : "false";
+      }
+      for (const k of SECRET_KEYS) {
         const el = document.getElementById(k);
-        if (el && el.value.trim()) {
-          payload[k] = el.value.trim();
-        }
-      });
-
+        if (el && el.value.trim()) payload[k] = el.value.trim();
+      }
       const res = await fetch("/api/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
       });
-      if (res.status === 401) { window.location.href = "/login"; return; }
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.detail || "Failed to save configuration.", true);
+        showBanner("Save failed: " + (data.detail || res.statusText), false);
         return;
       }
-      showToast(data.message || "Settings saved and applied live!");
+      for (const k of SECRET_KEYS) {
+        const el = document.getElementById(k);
+        if (el) el.value = "";
+      }
+      showBanner("Configuration saved to .env (chmod 600) and live-reloaded without restart.", true);
       await loadConfig();
     }
 
+    async function fetchModels() {
+      const tray = document.getElementById("modelsTray");
+      const head = document.getElementById("modelsTrayHead");
+      const chips = document.getElementById("modelChips");
+      tray.classList.add("show");
+      head.textContent = "Querying freellmapi /v1/models...";
+      chips.innerHTML = "";
+      try {
+        const res = await fetch("/api/llm/models");
+        const data = await res.json();
+        if (!data.ok || !data.models.length) {
+          head.textContent = "Could not load models: " + (data.error || "No models returned. Save your Base URL & API Key first.");
+          return;
+        }
+        head.textContent = `Found ${data.models.length} models (click one to fill Model Name):`;
+        for (const m of data.models) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "chip";
+          btn.textContent = m;
+          btn.onclick = () => {
+            document.getElementById("FREELLM_MODEL").value = m;
+            showBanner(`Selected model '${m}'. Click 'Save & Apply Live' then 'Test LLM'.`, true);
+          };
+          chips.appendChild(btn);
+        }
+      } catch (err) {
+        head.textContent = "Error fetching models: " + err.message;
+      }
+    }
+
     async function testLLM() {
-      showToast("Testing Universal LLM Router connection...");
+      showBanner("Testing active LLM provider chain...", true);
       const res = await fetch("/api/llm/test", { method: "POST" });
-      if (res.status === 401) { window.location.href = "/login"; return; }
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (data.ok) {
-        showToast(`LLM Router Connected via '${data.provider}' -> Reply: ${data.reply}`);
+        showBanner(`LLM Connection OK via ${data.provider}: "${data.reply || "pong"}"`, true);
       } else {
-        showToast(`LLM Test Failed: ${data.error}`, true);
+        showBanner("LLM Test Failed: " + (data.error || data.detail || "Unknown error"), false);
       }
     }
 
     async function testTelegram() {
       const res = await fetch("/api/notifications/test", { method: "POST" });
-      if (res.status === 401) { window.location.href = "/login"; return; }
-      const data = await res.json();
-      if (data.sent) {
-        showToast("Test Telegram notification sent successfully!");
-      } else {
-        showToast(`Telegram Test Failed: ${data.error || data.reason}`, true);
-      }
+      const data = await res.json().catch(() => ({}));
+      showBanner(data.ok ? "Telegram test alert sent!" : ("Telegram error: " + (data.error || "Not configured")), !!data.ok);
     }
 
-    async function changePassword(e) {
-      e.preventDefault();
+    async function changePassword() {
       const res = await fetch("/api/auth/change-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          current_password: document.getElementById("current_password").value,
-          new_password: document.getElementById("new_password").value
-        })
+          current_password: document.getElementById("curPw").value,
+          new_password: document.getElementById("newPw").value,
+        }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        showToast(data.detail || "Password update failed.", true);
+        showBanner("Password update failed: " + (data.detail || "Error"), false);
         return;
       }
-      document.getElementById("pwForm").reset();
-      showToast("Admin password updated successfully!");
+      document.getElementById("curPw").value = "";
+      document.getElementById("newPw").value = "";
+      showBanner("Admin password updated successfully.", true);
+    }
+
+    async function logout() {
+      await fetch("/api/auth/logout", { method: "POST" });
+      window.location.href = "/login";
     }
 
     loadConfig();

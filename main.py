@@ -417,6 +417,11 @@ async def api_llm_test(user: dict = Depends(require_auth)):
     return await asyncio.to_thread(llm_router.test_connection)
 
 
+@app.get("/api/llm/models")
+async def api_llm_models(user: dict = Depends(require_auth)):
+    return await asyncio.to_thread(llm_router.fetch_freellm_models)
+
+
 # --- Deduplicated Issues, False Positive & Auto-Patch Endpoints ---
 
 @app.get("/api/issues")
