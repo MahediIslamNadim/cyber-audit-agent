@@ -50,6 +50,14 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_iac_hardening import (
+    init_iac_db,
+    audit_config_content,
+    audit_iac_directory,
+    list_iac_findings,
+    update_iac_finding_status,
+    get_iac_summary,
+)
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -102,6 +110,7 @@ class CopilotChatPayload(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    init_iac_db()
     bootstrap_admin_user()
     event_bus.set_loop(asyncio.get_running_loop())
     rule_engine.reload()
@@ -636,6 +645,120 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- RT-18: Infrastructure-as-Code (IaC) & Linux Service Hardening Auditor ---
+
+
+class IacConfigAuditPayload(BaseModel):
+    filename: str
+    content: str
+    config_type: Optional[str] = None
+    target: str = "inline-config"
+
+
+class IacDirectoryAuditPayload(BaseModel):
+    target_dir: Optional[str] = None
+
+
+class IacFindingStatusPayload(BaseModel):
+    status: str
+    triage_note: str = ""
+
+
+@app.post("/api/redteam/iac/audit-config")
+def api_iac_audit_config(
+    payload: IacConfigAuditPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        result = audit_config_content(
+            filename=payload.filename,
+            content=payload.content,
+            config_type=payload.config_type,
+            target=payload.target,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_auth_event(
+        user["username"],
+        "iac_audit_config",
+        get_client_ip(request),
+        f"filename={payload.filename} score={result['hardening_score']}",
+    )
+    return result
+
+
+@app.post("/api/redteam/iac/audit-directory")
+def api_iac_audit_directory(
+    payload: IacDirectoryAuditPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    allowed_root = os.getenv("TARGET_AUDIT_DIR", "").strip() or os.getcwd()
+    scan_target = (payload.target_dir or "").strip() or allowed_root
+    try:
+        result = audit_iac_directory(
+            target_dir=scan_target,
+            allowed_root=allowed_root,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_auth_event(
+        user["username"],
+        "iac_audit_directory",
+        get_client_ip(request),
+        f"files={result['files_scanned']} score={result['hardening_score']}",
+    )
+    return result
+
+
+@app.get("/api/redteam/iac/findings")
+def api_iac_list_findings(
+    status: Optional[str] = None,
+    severity: Optional[str] = None,
+    config_type: Optional[str] = None,
+    limit: int = 100,
+    user: dict = Depends(require_auth),
+):
+    return {
+        "findings": list_iac_findings(
+            status=status,
+            severity=severity,
+            config_type=config_type,
+            limit=limit,
+        )
+    }
+
+
+@app.post("/api/redteam/iac/findings/{finding_id}/status")
+def api_iac_update_finding_status(
+    finding_id: int,
+    payload: IacFindingStatusPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        updated = update_iac_finding_status(
+            finding_id=finding_id,
+            new_status=payload.status,
+            triage_note=payload.triage_note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    log_auth_event(
+        user["username"],
+        "iac_finding_triage",
+        get_client_ip(request),
+        f"finding_id={finding_id} status={payload.status}",
+    )
+    return {"finding": updated}
+
+
+@app.get("/api/redteam/iac/summary")
+def api_iac_summary(user: dict = Depends(require_auth)):
+    return get_iac_summary()
 
 
 # --- Protected WebSocket Live Stream ---
