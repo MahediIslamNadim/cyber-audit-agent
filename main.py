@@ -43,6 +43,14 @@ from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
 from sarif_export import build_sarif_report
+from redteam_api_prober import (
+    audit_openapi_schema,
+    evaluate_http_probe,
+    get_api_probe_summary,
+    list_api_probe_findings,
+    persist_api_probe_run,
+    update_api_probe_finding_status,
+)
 from notifications import telegram_notifier
 from action_executor import (
     approve_and_execute_action,
@@ -97,6 +105,28 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+
+class ApiSchemaAuditPayload(BaseModel):
+    openapi_doc: Optional[Dict[str, Any]] = None
+    target_label: str = "self_openapi"
+
+
+class HttpProbeEvalPayload(BaseModel):
+    url: str
+    method: str = "GET"
+    status_code: int = 200
+    headers: Dict[str, str] = {}
+    body: str = ""
+    origin_sent: Optional[str] = None
+    unauth_status_code: Optional[int] = None
+    low_priv_status_code: Optional[int] = None
+    is_privileged_endpoint: bool = False
+    target_label: str = "http_probe"
+
+
+class ApiProbeStatusPayload(BaseModel):
+    status: str  # open | mitigated | false_positive | accepted_risk
 
 
 @asynccontextmanager
@@ -636,6 +666,126 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Protected Red Team Web API & AuthZ Security Prober Endpoints (RT-16) ---
+
+@app.post("/api/redteam/api-probe/audit-schema")
+async def api_redteam_audit_schema(
+    payload: ApiSchemaAuditPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    doc = payload.openapi_doc if payload.openapi_doc is not None else app.openapi()
+    try:
+        audit_out = await asyncio.to_thread(
+            audit_openapi_schema,
+            doc,
+            target_label=payload.target_label or "self_openapi",
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    persisted = await asyncio.to_thread(
+        persist_api_probe_run,
+        target_label=audit_out["target_label"],
+        mode=audit_out["mode"],
+        endpoints_checked=audit_out["endpoints_checked"],
+        findings=audit_out["findings"],
+        actor=user["username"],
+    )
+    log_auth_event(
+        user["username"],
+        f"redteam:api_schema_audit(findings={persisted['findings_total']})",
+        get_client_ip(request),
+        "ok",
+    )
+    return persisted
+
+
+@app.post("/api/redteam/api-probe/evaluate")
+async def api_redteam_evaluate_probe(
+    payload: HttpProbeEvalPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    findings = await asyncio.to_thread(
+        evaluate_http_probe,
+        url=payload.url,
+        method=payload.method,
+        status_code=payload.status_code,
+        headers=payload.headers,
+        body=payload.body,
+        origin_sent=payload.origin_sent,
+        unauth_status_code=payload.unauth_status_code,
+        low_priv_status_code=payload.low_priv_status_code,
+        is_privileged_endpoint=payload.is_privileged_endpoint,
+    )
+    persisted = await asyncio.to_thread(
+        persist_api_probe_run,
+        target_label=payload.target_label or payload.url,
+        mode="http_probe_eval",
+        endpoints_checked=1,
+        findings=findings,
+        actor=user["username"],
+    )
+    log_auth_event(
+        user["username"],
+        f"redteam:api_probe_eval(findings={persisted['findings_total']})",
+        get_client_ip(request),
+        "ok",
+    )
+    return persisted
+
+
+@app.get("/api/redteam/api-probe/findings")
+async def api_redteam_probe_findings(
+    status_filter: Optional[str] = None,
+    severity_filter: Optional[str] = None,
+    owasp_category: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    try:
+        items = list_api_probe_findings(
+            status_filter=status_filter,
+            severity_filter=severity_filter,
+            owasp_category=owasp_category,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"total": len(items), "findings": items}
+
+
+@app.post("/api/redteam/api-probe/findings/{finding_id}/status")
+async def api_redteam_probe_finding_status(
+    finding_id: int,
+    payload: ApiProbeStatusPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        updated = update_api_probe_finding_status(finding_id, payload.status, user["username"])
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"API probe finding #{finding_id} not found.",
+        )
+    log_auth_event(
+        user["username"],
+        f"redteam:api_finding:{finding_id}:{payload.status}",
+        get_client_ip(request),
+        "ok",
+    )
+    return {"ok": True, "finding_id": finding_id, "status": payload.status}
+
+
+@app.get("/api/redteam/api-probe/summary")
+async def api_redteam_probe_summary(user: dict = Depends(require_auth)):
+    return get_api_probe_summary()
 
 
 # --- Protected WebSocket Live Stream ---
