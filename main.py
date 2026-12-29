@@ -50,9 +50,11 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_evidence import RedTeamEvidenceVault
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+redteam_evidence = RedTeamEvidenceVault()
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
 You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
@@ -93,6 +95,15 @@ class ProposeActionPayload(BaseModel):
 
 class IssueStatusPayload(BaseModel):
     status: str  # open | false_positive | resolved
+
+
+class RedTeamEvidencePayload(BaseModel):
+    engagement_id: str
+    artifact_type: str
+    title: str
+    content: str
+    finding_id: str = ""
+    mitre_technique: str = ""
 
 
 class CopilotChatPayload(BaseModel):
@@ -326,7 +337,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +386,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +481,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +522,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +647,78 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- RT-8: Red Team Evidence Vault & Chain-of-Custody Endpoints ---
+
+@app.post("/api/redteam/evidence")
+async def create_redteam_evidence(
+    payload: RedTeamEvidencePayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    ip = get_client_ip(request)
+    collector = user.get("username") or user.get("sub") or "admin"
+    try:
+        evidence = redteam_evidence.add_evidence(
+            engagement_id=payload.engagement_id,
+            artifact_type=payload.artifact_type,
+            title=payload.title,
+            content=payload.content,
+            collector=collector,
+            finding_id=payload.finding_id,
+            mitre_technique=payload.mitre_technique,
+            event_bus=event_bus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_auth_event(
+        username=collector,
+        action=f"redteam_evidence:{payload.engagement_id}:{evidence['evidence_id']}",
+        ip_address=ip,
+        status="recorded",
+    )
+    return {"status": "ok", "evidence": evidence}
+
+
+@app.get("/api/redteam/evidence")
+async def list_redteam_evidence(
+    engagement_id: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    items = redteam_evidence.list_evidence(engagement_id=engagement_id, limit=limit)
+    return {"evidence": items, "count": len(items)}
+
+
+@app.get("/api/redteam/evidence/{engagement_id}/verify")
+async def verify_redteam_evidence_chain(
+    engagement_id: str,
+    user: dict = Depends(require_auth),
+):
+    try:
+        return redteam_evidence.verify_chain(engagement_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/redteam/evidence/{engagement_id}/export")
+async def export_redteam_evidence_bundle(
+    engagement_id: str,
+    user: dict = Depends(require_auth),
+):
+    try:
+        bundle = redteam_evidence.export_evidence_bundle(engagement_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in engagement_id)[:60] or "engagement"
+    return Response(
+        content=json.dumps(bundle, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="evidence-bundle-{safe_name}.json"'},
+    )
 
 
 # --- Protected WebSocket Live Stream ---
