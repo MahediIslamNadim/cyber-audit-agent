@@ -50,9 +50,11 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_surface_drift import RedTeamSurfaceDriftMonitor
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+redteam_surface_drift = RedTeamSurfaceDriftMonitor()
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
 You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
@@ -93,6 +95,17 @@ class ProposeActionPayload(BaseModel):
 
 class IssueStatusPayload(BaseModel):
     status: str  # open | false_positive | resolved
+
+
+class RedTeamSurfaceSnapshotPayload(BaseModel):
+    engagement_id: str
+    target: str
+    ports: Optional[List[int]] = None
+    endpoints: Optional[List[str]] = None
+    subdomains: Optional[List[str]] = None
+    security_headers: Optional[Dict[str, str]] = None
+    tls_days_remaining: Optional[int] = None
+    services: Optional[Dict[str, str]] = None
 
 
 class CopilotChatPayload(BaseModel):
@@ -326,7 +339,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +388,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +483,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +524,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +649,75 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- RT-11: Attack Surface Drift Monitor & Asset Baseline Diff Endpoints ---
+
+@app.post("/api/redteam/surface/snapshots")
+async def record_redteam_surface_snapshot(
+    payload: RedTeamSurfaceSnapshotPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    ip = get_client_ip(request)
+    actor = user.get("username") or user.get("sub") or "admin"
+    try:
+        result = redteam_surface_drift.record_snapshot(
+            engagement_id=payload.engagement_id,
+            target=payload.target,
+            ports=payload.ports,
+            endpoints=payload.endpoints,
+            subdomains=payload.subdomains,
+            security_headers=payload.security_headers,
+            tls_days_remaining=payload.tls_days_remaining,
+            services=payload.services,
+            recorded_by=actor,
+            event_bus=event_bus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    drift = result.get("drift")
+    log_auth_event(
+        username=actor,
+        action=f"redteam_surface_snapshot:{result['target']}",
+        ip_address=ip,
+        status=f"drift:{drift['highest_severity']}" if drift else "baseline_ok",
+    )
+    return {"status": "ok", "snapshot": result}
+
+
+@app.get("/api/redteam/surface/snapshots")
+async def list_redteam_surface_snapshots(
+    engagement_id: Optional[str] = None,
+    target: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    items = redteam_surface_drift.list_snapshots(
+        engagement_id=engagement_id,
+        target=target,
+        limit=limit,
+    )
+    return {"snapshots": items, "count": len(items)}
+
+
+@app.get("/api/redteam/surface/drifts")
+async def list_redteam_surface_drifts(
+    engagement_id: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    items = redteam_surface_drift.list_drifts(engagement_id=engagement_id, limit=limit)
+    return {"drifts": items, "count": len(items)}
+
+
+@app.get("/api/redteam/surface/summary")
+async def get_redteam_surface_summary(
+    engagement_id: Optional[str] = None,
+    user: dict = Depends(require_auth),
+):
+    return redteam_surface_drift.get_summary(engagement_id=engagement_id)
 
 
 # --- Protected WebSocket Live Stream ---
