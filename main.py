@@ -50,9 +50,11 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_retest import RedTeamRetestTracker
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+redteam_retest = RedTeamRetestTracker()
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
 You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
@@ -93,6 +95,21 @@ class ProposeActionPayload(BaseModel):
 
 class IssueStatusPayload(BaseModel):
     status: str  # open | false_positive | resolved
+
+
+class RedTeamRetestRegisterPayload(BaseModel):
+    engagement_id: str
+    title: str
+    severity: str
+    target: str
+    finding_ref: str = ""
+    mitre_technique: str = ""
+    verification_criteria: str = ""
+
+
+class RedTeamRetestVerifyPayload(BaseModel):
+    vulnerable: bool
+    evidence_note: str = ""
 
 
 class CopilotChatPayload(BaseModel):
@@ -326,7 +343,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +392,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +487,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +528,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +653,95 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- RT-10: Continuous Retesting, Remediation Verification & SLA Tracker Endpoints ---
+
+@app.post("/api/redteam/retest/findings")
+async def register_redteam_retest_finding(
+    payload: RedTeamRetestRegisterPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    ip = get_client_ip(request)
+    actor = user.get("username") or user.get("sub") or "admin"
+    try:
+        finding = redteam_retest.register_finding(
+            engagement_id=payload.engagement_id,
+            title=payload.title,
+            severity=payload.severity,
+            target=payload.target,
+            finding_ref=payload.finding_ref,
+            mitre_technique=payload.mitre_technique,
+            verification_criteria=payload.verification_criteria,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_auth_event(
+        username=actor,
+        action=f"redteam_retest_register:{finding['item_id']}",
+        ip_address=ip,
+        status="open",
+    )
+    return {"status": "ok", "finding": finding}
+
+
+@app.get("/api/redteam/retest/findings")
+async def list_redteam_retest_findings(
+    engagement_id: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    try:
+        items = redteam_retest.list_findings(
+            engagement_id=engagement_id,
+            status_filter=status_filter,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"findings": items, "count": len(items)}
+
+
+@app.post("/api/redteam/retest/findings/{item_id}/verify")
+async def verify_redteam_retest_finding(
+    item_id: str,
+    payload: RedTeamRetestVerifyPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    ip = get_client_ip(request)
+    tester = user.get("username") or user.get("sub") or "admin"
+    try:
+        updated = redteam_retest.run_retest(
+            item_id=item_id,
+            vulnerable=payload.vulnerable,
+            evidence_note=payload.evidence_note,
+            tester=tester,
+            event_bus=event_bus,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_auth_event(
+        username=tester,
+        action=f"redteam_retest_verify:{item_id}",
+        ip_address=ip,
+        status=updated.get("status", "updated"),
+    )
+    return {"status": "ok", "finding": updated}
+
+
+@app.get("/api/redteam/retest/sla-summary")
+async def get_redteam_retest_sla_summary(
+    engagement_id: Optional[str] = None,
+    user: dict = Depends(require_auth),
+):
+    return redteam_retest.get_sla_summary(engagement_id=engagement_id)
 
 
 # --- Protected WebSocket Live Stream ---
