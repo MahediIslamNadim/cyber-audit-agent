@@ -50,6 +50,11 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_reporter import (
+    build_redteam_report_data,
+    render_redteam_html,
+    render_redteam_markdown,
+)
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
@@ -97,6 +102,14 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+
+class RedTeamReportPayload(BaseModel):
+    engagement_name: str = "Authorized Red Team & Security Assessment"
+    target_scope: str = "Configured Production / Staging Scope"
+    executive_notes: str = ""
+    format: str = "markdown"
+    limit: int = 100
 
 
 @asynccontextmanager
@@ -152,6 +165,14 @@ async def setup_page(request: Request):
     if not user:
         return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
     return templates.TemplateResponse(request=request, name="setup.html", context={"user": user})
+
+
+@app.get("/redteam")
+async def redteam_console_page(request: Request):
+    user = get_optional_user(request)
+    if not user:
+        return RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
+    return templates.TemplateResponse(request=request, name="redteam.html", context={"user": user})
 
 
 # --- Authentication Endpoints ---
@@ -326,7 +347,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +396,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +491,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +532,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +657,77 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Executive Red Team Report Generator Endpoints (RT-6) ---
+
+@app.get("/api/redteam/report/summary")
+async def get_redteam_report_summary(
+    limit: int = 100,
+    user: dict = Depends(require_auth),
+):
+    bounded_limit = max(1, min(limit, 500))
+    return build_redteam_report_data(
+        assessor=user["username"],
+        issues=get_bug_issues(limit=bounded_limit),
+        pending_actions=get_pending_actions(limit=50),
+    )
+
+
+@app.post("/api/redteam/report/export")
+async def export_redteam_report(
+    payload: RedTeamReportPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    fmt = (payload.format or "markdown").strip().lower()
+    if fmt not in {"markdown", "html", "json"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported report format '{fmt}'. Supported: markdown, html, json.",
+        )
+
+    bounded_limit = max(1, min(payload.limit, 500))
+    report = build_redteam_report_data(
+        engagement_name=payload.engagement_name,
+        target_scope=payload.target_scope,
+        assessor=user["username"],
+        executive_notes=payload.executive_notes,
+        issues=get_bug_issues(limit=bounded_limit),
+        pending_actions=get_pending_actions(limit=50),
+    )
+
+    event_bus.emit(
+        event_type="redteam_report_generated",
+        source="RedTeamReporter",
+        message=f"User '{user['username']}' exported {fmt.upper()} executive report (risk={report['executive_summary']['risk_rating']}).",
+        level="info",
+        meta={"format": fmt, "risk_score": report["executive_summary"]["risk_score"]},
+    )
+    log_auth_event(
+        user["username"],
+        f"redteam_report_export:{fmt}",
+        get_client_ip(request),
+        f"risk={report['executive_summary']['risk_rating']} sha256={report['integrity']['report_sha256'][:12]}",
+    )
+
+    if fmt == "markdown":
+        return Response(
+            content=render_redteam_markdown(report),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="redteam-executive-report.md"'},
+        )
+    if fmt == "html":
+        return Response(
+            content=render_redteam_html(report),
+            media_type="text/html; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="redteam-executive-report.html"'},
+        )
+    return Response(
+        content=json.dumps(report, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="redteam-executive-report.json"'},
+    )
 
 
 # --- Protected WebSocket Live Stream ---

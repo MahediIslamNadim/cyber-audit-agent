@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Red Team Operations Console — Cyber Audit Agent</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --border: #1f2937;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); }
+    nav { display: flex; justify-content: space-between; align-items: center; padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border); }
+    nav .brand { font-weight: 700; color: #f8fafc; letter-spacing: 0.3px; }
+    nav .links a { color: var(--muted); text-decoration: none; margin-left: 16px; font-size: 0.92rem; }
+    nav .links a.active, nav .links a:hover { color: var(--accent); }
+    main { max-width: 1180px; margin: 24px auto; padding: 0 20px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    .kpi .label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; }
+    .kpi .val { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 20px; }
+    .card h2 { margin: 0 0 12px 0; font-size: 1.1rem; color: var(--accent); }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    input, textarea { width: 100%; background: #0f172a; border: 1px solid #334155; color: var(--text); border-radius: 6px; padding: 8px 10px; font-size: 0.9rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    button { cursor: pointer; border: none; border-radius: 6px; padding: 9px 14px; font-weight: 600; font-size: 0.88rem; background: var(--accent); color: #0b1120; }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid #334155; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); }
+    .status-msg { margin-top: 10px; font-size: 0.86rem; color: var(--muted); }
+    @media (max-width: 720px) { .form-row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand">Cyber Audit Agent &middot; Red Team Ops</div>
+    <div class="links">
+      <a href="/">Dashboard</a>
+      <a href="/redteam" class="active">Red Team Console</a>
+      <a href="/setup">Setup</a>
+    </div>
+  </nav>
+
+  <main>
+    <section class="kpi-grid" id="kpi-grid">
+      <div class="kpi"><div class="label">Risk Posture</div><div class="val" id="kpi-risk">--</div></div>
+      <div class="kpi"><div class="label">Open Findings</div><div class="val" id="kpi-open">--</div></div>
+      <div class="kpi"><div class="label">Critical</div><div class="val" id="kpi-critical">--</div></div>
+      <div class="kpi"><div class="label">High</div><div class="val" id="kpi-high">--</div></div>
+      <div class="kpi"><div class="label">Medium</div><div class="val" id="kpi-medium">--</div></div>
+      <div class="kpi"><div class="label">Pending HITL</div><div class="val" id="kpi-hitl">--</div></div>
+    </section>
+
+    <section class="card">
+      <h2>Executive Red Team Report Generator</h2>
+      <div class="form-row">
+        <div>
+          <label for="engagement-name">Engagement Name</label>
+          <input id="engagement-name" type="text" value="Authorized Red Team & Security Assessment" />
+        </div>
+        <div>
+          <label for="target-scope">Authorized Target Scope</label>
+          <input id="target-scope" type="text" value="Configured Production / Staging Scope" />
+        </div>
+      </div>
+      <div>
+        <label for="executive-notes">Executive / Assessor Notes</label>
+        <textarea id="executive-notes" rows="2" placeholder="Optional scope boundaries, test window, or CISO highlights..."></textarea>
+      </div>
+      <div class="actions">
+        <button type="button" onclick="exportReport('html')">Download HTML Report</button>
+        <button type="button" class="secondary" onclick="exportReport('markdown')">Download Markdown (.md)</button>
+        <button type="button" class="secondary" onclick="exportReport('json')">Download JSON Bundle</button>
+        <button type="button" class="secondary" onclick="loadSummary()">Refresh Live Telemetry</button>
+      </div>
+      <div class="status-msg" id="report-status">Ready.</div>
+    </section>
+
+    <section class="card">
+      <h2>Top Open Findings &amp; Remediation Queue</h2>
+      <table>
+        <thead>
+          <tr><th>Severity</th><th>Title</th><th>Location</th><th>Hits</th></tr>
+        </thead>
+        <tbody id="findings-tbody">
+          <tr><td colspan="4">Loading live findings...</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <script>
+    async function loadSummary() {
+      const statusEl = document.getElementById("report-status");
+      statusEl.textContent = "Loading live telemetry...";
+      try {
+        const res = await fetch("/api/redteam/report/summary", { credentials: "same-origin" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const s = data.executive_summary;
+        document.getElementById("kpi-risk").textContent = s.risk_rating + " (" + s.risk_score + ")";
+        document.getElementById("kpi-open").textContent = String(s.open_issues);
+        document.getElementById("kpi-critical").textContent = String(s.open_severity_counts.CRITICAL);
+        document.getElementById("kpi-high").textContent = String(s.open_severity_counts.HIGH);
+        document.getElementById("kpi-medium").textContent = String(s.open_severity_counts.MEDIUM);
+        document.getElementById("kpi-hitl").textContent = String(s.pending_hitl_actions);
+
+        const tbody = document.getElementById("findings-tbody");
+        tbody.textContent = "";
+        const items = data.top_open_findings || [];
+        if (items.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 4;
+          td.textContent = "No open findings recorded.";
+          tr.appendChild(td);
+          tbody.appendChild(tr);
+        } else {
+          for (const item of items) {
+            const tr = document.createElement("tr");
+            const vals = [
+              item.severity || "INFO",
+              item.title || "Untitled",
+              item.file_path || item.category || "N/A",
+              String(item.occurrences || 1)
+            ];
+            for (const v of vals) {
+              const td = document.createElement("td");
+              td.textContent = v;
+              tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+          }
+        }
+        statusEl.textContent = "SHA-256: " + (data.integrity ? data.integrity.report_sha256.slice(0, 16) + "..." : "N/A");
+      } catch (err) {
+        statusEl.textContent = "Failed to load telemetry: " + err.message;
+      }
+    }
+
+    async function exportReport(fmt) {
+      const statusEl = document.getElementById("report-status");
+      statusEl.textContent = "Generating " + fmt.toUpperCase() + " report...";
+      try {
+        const res = await fetch("/api/redteam/report/export", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            engagement_name: document.getElementById("engagement-name").value,
+            target_scope: document.getElementById("target-scope").value,
+            executive_notes: document.getElementById("executive-notes").value,
+            format: fmt
+          })
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const blob = await res.blob();
+        const ext = fmt === "markdown" ? "md" : fmt;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "redteam-executive-report." + ext;
+        a.click();
+        URL.revokeObjectURL(url);
+        statusEl.textContent = "Downloaded redteam-executive-report." + ext;
+      } catch (err) {
+        statusEl.textContent = "Export error: " + err.message;
+      }
+    }
+
+    loadSummary();
+  </script>
+</body>
+</html>
