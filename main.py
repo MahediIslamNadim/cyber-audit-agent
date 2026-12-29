@@ -50,9 +50,11 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_detection_rules import RedTeamDetectionStore
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+redteam_detections = RedTeamDetectionStore()
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
 You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
@@ -93,6 +95,15 @@ class ProposeActionPayload(BaseModel):
 
 class IssueStatusPayload(BaseModel):
     status: str  # open | false_positive | resolved
+
+
+class RedTeamDetectionPayload(BaseModel):
+    finding_title: str
+    mitre_technique: str = "T1190"
+    severity: str = "high"
+    description: str = ""
+    indicators: Optional[List[str]] = None
+    engagement_id: str = ""
 
 
 class CopilotChatPayload(BaseModel):
@@ -326,7 +337,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +386,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +481,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +522,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +647,77 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- RT-9: Detection Engineering & SIEM / Sigma Rule Generator Endpoints ---
+
+@app.post("/api/redteam/detections/generate")
+async def generate_redteam_detection(
+    payload: RedTeamDetectionPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    ip = get_client_ip(request)
+    creator = user.get("username") or user.get("sub") or "admin"
+    try:
+        rule = redteam_detections.generate_and_save(
+            finding_title=payload.finding_title,
+            mitre_technique=payload.mitre_technique,
+            severity=payload.severity,
+            description=payload.description,
+            indicators=payload.indicators,
+            engagement_id=payload.engagement_id,
+            created_by=creator,
+            event_bus=event_bus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    log_auth_event(
+        username=creator,
+        action=f"redteam_detection:{rule['mitre_technique']}:{rule['rule_id'][:8]}",
+        ip_address=ip,
+        status="generated",
+    )
+    return {"status": "ok", "rule": rule}
+
+
+@app.get("/api/redteam/detections")
+async def list_redteam_detections(
+    engagement_id: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    rules = redteam_detections.list_rules(engagement_id=engagement_id, limit=limit)
+    return {"rules": rules, "count": len(rules)}
+
+
+@app.get("/api/redteam/detections/export/sigma")
+async def export_redteam_sigma_bundle(
+    engagement_id: Optional[str] = None,
+    user: dict = Depends(require_auth),
+):
+    bundle_yaml = redteam_detections.export_sigma_bundle(engagement_id=engagement_id)
+    suffix = (
+        "".join(c if c.isalnum() or c in "-_" else "_" for c in (engagement_id or "all"))[:50]
+        or "all"
+    )
+    return Response(
+        content=bundle_yaml,
+        media_type="application/x-yaml",
+        headers={"Content-Disposition": f'attachment; filename="sigma-rules-{suffix}.yml"'},
+    )
+
+
+@app.get("/api/redteam/detections/{rule_id}")
+async def get_redteam_detection(
+    rule_id: str,
+    user: dict = Depends(require_auth),
+):
+    rule = redteam_detections.get_rule(rule_id)
+    if not rule:
+        raise HTTPException(status_code=404, detail="Detection rule not found")
+    return {"rule": rule}
 
 
 # --- Protected WebSocket Live Stream ---
