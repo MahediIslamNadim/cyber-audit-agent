@@ -43,6 +43,12 @@ from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
 from sarif_export import build_sarif_report
+from mcp_server import (
+    check_mcp_rate_limit,
+    get_mcp_server_metadata,
+    handle_mcp_request,
+    verify_mcp_auth,
+)
 from notifications import telegram_notifier
 from action_executor import (
     approve_and_execute_action,
@@ -326,7 +332,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +381,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +476,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +517,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +642,72 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Protected Remote MCP Server Endpoints (Streamable HTTP / JSON-RPC 2.0) ---
+
+@app.get("/mcp")
+async def api_mcp_metadata(
+    request: Request,
+    user: dict = Depends(verify_mcp_auth),
+):
+    allowed, retry_after = check_mcp_rate_limit(get_client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"MCP rate limit exceeded. Retry in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    return get_mcp_server_metadata()
+
+
+@app.post("/mcp")
+async def api_mcp_rpc(
+    request: Request,
+    user: dict = Depends(verify_mcp_auth),
+):
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_mcp_rate_limit(client_ip)
+    if not allowed:
+        log_auth_event(user["username"], "mcp:rate_limited", client_ip, "rate_limited")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"MCP rate limit exceeded. Retry in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    raw_body = await request.body()
+    if len(raw_body) > 131072:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="MCP request body exceeds 128KB limit.",
+        )
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32700, "message": "Parse error: invalid JSON."},
+        }
+
+    method = payload.get("method") if isinstance(payload, dict) else "invalid"
+    result = await asyncio.to_thread(
+        handle_mcp_request,
+        payload,
+        orchestrator,
+        user["username"],
+    )
+    if method in ("tools/call", "resources/read"):
+        tool_or_uri = ""
+        if isinstance(payload, dict) and isinstance(payload.get("params"), dict):
+            tool_or_uri = str(payload["params"].get("name") or payload["params"].get("uri") or "")
+        log_auth_event(user["username"], f"mcp:{method}:{tool_or_uri}", client_ip, "ok")
+
+    if result is None:
+        return Response(status_code=status.HTTP_202_ACCEPTED)
+    return result
 
 
 # --- Protected WebSocket Live Stream ---
