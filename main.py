@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import json
 import asyncio
 from contextlib import asynccontextmanager
@@ -43,6 +44,14 @@ from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
 from sarif_export import build_sarif_report
+from redteam_secret_scanner import (
+    get_secret_hygiene_summary,
+    list_secret_exposures,
+    persist_secret_scan,
+    scan_directory,
+    scan_text,
+    update_secret_exposure_status,
+)
 from notifications import telegram_notifier
 from action_executor import (
     approve_and_execute_action,
@@ -97,6 +106,18 @@ class IssueStatusPayload(BaseModel):
 
 class CopilotChatPayload(BaseModel):
     message: str
+
+
+class SecretScanPayload(BaseModel):
+    target_dir: Optional[str] = None
+    inline_text: Optional[str] = None
+    source_name: str = "inline_snippet"
+    exclude_examples: bool = True
+    check_permissions: bool = True
+
+
+class SecretStatusPayload(BaseModel):
+    status: str  # open | rotated | false_positive | accepted_risk
 
 
 @asynccontextmanager
@@ -636,6 +657,107 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Protected Red Team Secret & Credential Hygiene Endpoints (RT-15) ---
+
+@app.post("/api/redteam/secrets/scan")
+async def api_redteam_secret_scan(
+    payload: SecretScanPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    if payload.inline_text is not None:
+        findings = await asyncio.to_thread(
+            scan_text,
+            payload.inline_text,
+            payload.source_name or "inline_snippet",
+        )
+        result = await asyncio.to_thread(
+            persist_secret_scan,
+            target_label=f"inline:{payload.source_name or 'inline_snippet'}",
+            scanned_files=1,
+            findings=findings,
+            actor=user["username"],
+        )
+    else:
+        default_dir = os.getenv("TARGET_AUDIT_DIR") or "."
+        target_dir = (payload.target_dir or default_dir).strip() or "."
+        allowed_base = str(Path(default_dir).resolve()) if payload.target_dir is None else str(Path.cwd())
+        try:
+            scan_out = await asyncio.to_thread(
+                scan_directory,
+                target_dir,
+                allowed_base=allowed_base,
+                exclude_examples=payload.exclude_examples,
+                check_permissions=payload.check_permissions,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        result = await asyncio.to_thread(
+            persist_secret_scan,
+            target_label=scan_out["target"],
+            scanned_files=scan_out["scanned_files"],
+            findings=scan_out["findings"],
+            actor=user["username"],
+        )
+
+    log_auth_event(
+        user["username"],
+        f"redteam:secret_scan(findings={result['findings_total']})",
+        get_client_ip(request),
+        "ok",
+    )
+    return result
+
+
+@app.get("/api/redteam/secrets/findings")
+async def api_redteam_secret_findings(
+    status_filter: Optional[str] = None,
+    severity_filter: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    try:
+        items = list_secret_exposures(
+            status_filter=status_filter,
+            severity_filter=severity_filter,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    return {"total": len(items), "findings": items}
+
+
+@app.post("/api/redteam/secrets/findings/{finding_id}/status")
+async def api_redteam_secret_status(
+    finding_id: int,
+    payload: SecretStatusPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        updated = update_secret_exposure_status(finding_id, payload.status, user["username"])
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Secret finding #{finding_id} not found.",
+        )
+    log_auth_event(
+        user["username"],
+        f"redteam:secret_finding:{finding_id}:{payload.status}",
+        get_client_ip(request),
+        "ok",
+    )
+    return {"ok": True, "finding_id": finding_id, "status": payload.status}
+
+
+@app.get("/api/redteam/secrets/summary")
+async def api_redteam_secret_summary(user: dict = Depends(require_auth)):
+    return get_secret_hygiene_summary()
 
 
 # --- Protected WebSocket Live Stream ---
