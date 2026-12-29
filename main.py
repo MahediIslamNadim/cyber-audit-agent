@@ -43,6 +43,7 @@ from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
 from sarif_export import build_sarif_report
+from redteam_compliance_mapper import RedTeamComplianceMapper, list_supported_frameworks
 from notifications import telegram_notifier
 from action_executor import (
     approve_and_execute_action,
@@ -326,7 +327,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +376,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +471,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +512,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +637,78 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Protected Red Team Threat Modeling & Compliance Gap Endpoints (RT-14) ---
+
+redteam_compliance_mapper = RedTeamComplianceMapper(event_bus=event_bus)
+
+
+class RedTeamComplianceAssessmentPayload(BaseModel):
+    engagement_id: str
+    title: str
+    findings: List[Dict[str, Any]]
+    frameworks: Optional[List[str]] = None
+
+
+@app.get("/api/redteam/compliance/frameworks")
+async def api_list_redteam_compliance_frameworks(user: dict = Depends(require_auth)):
+    return list_supported_frameworks()
+
+
+@app.post("/api/redteam/compliance/assessments")
+async def api_create_redteam_compliance_assessment(
+    payload: RedTeamComplianceAssessmentPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        result = redteam_compliance_mapper.assess_and_store(
+            engagement_id=payload.engagement_id,
+            title=payload.title,
+            findings=payload.findings,
+            frameworks=payload.frameworks,
+            created_by=user["username"],
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    log_auth_event(
+        user["username"],
+        f"redteam_compliance:{result['assessment_id']}",
+        get_client_ip(request),
+        "ok",
+    )
+    return result
+
+
+@app.get("/api/redteam/compliance/assessments")
+async def api_list_redteam_compliance_assessments(
+    engagement_id: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    assessments = redteam_compliance_mapper.list_assessments(
+        engagement_id=engagement_id,
+        limit=limit,
+    )
+    return {"count": len(assessments), "assessments": assessments}
+
+
+@app.get("/api/redteam/compliance/assessments/{assessment_id}")
+async def api_get_redteam_compliance_assessment(
+    assessment_id: str,
+    user: dict = Depends(require_auth),
+):
+    assessment = redteam_compliance_mapper.get_assessment(assessment_id)
+    if assessment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Compliance assessment not found: {assessment_id}",
+        )
+    return assessment
 
 
 # --- Protected WebSocket Live Stream ---
