@@ -43,6 +43,7 @@ from event_bus import event_bus
 from llm_router import llm_router
 from rule_engine import rule_engine
 from sarif_export import build_sarif_report
+from redteam_attack_graph import RedTeamAttackGraphEngine
 from notifications import telegram_notifier
 from action_executor import (
     approve_and_execute_action,
@@ -326,7 +327,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +376,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +471,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +512,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +637,73 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- Protected Red Team Attack Graph & Blast Radius Endpoints (RT-13) ---
+
+redteam_attack_graph_engine = RedTeamAttackGraphEngine(event_bus=event_bus)
+
+
+class RedTeamAttackGraphPayload(BaseModel):
+    engagement_id: str
+    title: str
+    nodes: List[Dict[str, Any]]
+    edges: List[Dict[str, Any]] = []
+
+
+@app.post("/api/redteam/attack-graphs")
+async def api_create_redteam_attack_graph(
+    payload: RedTeamAttackGraphPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    try:
+        result = redteam_attack_graph_engine.build_and_store(
+            engagement_id=payload.engagement_id,
+            title=payload.title,
+            nodes=payload.nodes,
+            edges=payload.edges,
+            created_by=user["username"],
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    log_auth_event(
+        user["username"],
+        f"redteam_attack_graph:{result['graph_id']}",
+        get_client_ip(request),
+        "ok",
+    )
+    return result
+
+
+@app.get("/api/redteam/attack-graphs")
+async def api_list_redteam_attack_graphs(
+    engagement_id: Optional[str] = None,
+    limit: int = 50,
+    user: dict = Depends(require_auth),
+):
+    graphs = redteam_attack_graph_engine.list_graphs(
+        engagement_id=engagement_id,
+        limit=limit,
+    )
+    return {"count": len(graphs), "graphs": graphs}
+
+
+@app.get("/api/redteam/attack-graphs/{graph_id}")
+async def api_get_redteam_attack_graph(
+    graph_id: str,
+    user: dict = Depends(require_auth),
+):
+    graph = redteam_attack_graph_engine.get_graph(graph_id)
+    if graph is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Attack graph not found: {graph_id}",
+        )
+    return graph
 
 
 # --- Protected WebSocket Live Stream ---
