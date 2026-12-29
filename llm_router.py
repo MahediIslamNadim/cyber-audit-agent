@@ -311,6 +311,46 @@ class LLMRouter:
             return f"{self.freellm_base_url}/chat/completions"
         return f"{self.freellm_base_url}/v1/chat/completions"
 
+    def _freellm_models_endpoint(self) -> str:
+        base = self.freellm_base_url
+        if base.endswith("/chat/completions"):
+            return base[: -len("/chat/completions")] + "/models"
+        if base.endswith("/v1"):
+            return f"{base}/models"
+        return f"{base}/v1/models"
+
+    def fetch_freellm_models(self) -> Dict[str, Any]:
+        """Query the configured OpenAI-compatible /v1/models endpoint to discover active models."""
+        if not self.is_provider_configured("freellmapi"):
+            return {"ok": False, "models": [], "error": "FREELLM_BASE_URL is not configured yet."}
+        url = self._freellm_models_endpoint()
+        headers = {
+            "Authorization": f"Bearer {self.freellm_api_key}",
+            "Accept": "application/json",
+        }
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                resp = client.get(url, headers=headers)
+            if resp.status_code >= 400:
+                return {
+                    "ok": False,
+                    "models": [],
+                    "endpoint": url,
+                    "error": f"HTTP {resp.status_code}: {resp.text[:300]}",
+                }
+            payload = resp.json()
+            raw_list = payload.get("data") if isinstance(payload, dict) else payload
+            models: List[str] = []
+            if isinstance(raw_list, list):
+                for item in raw_list:
+                    if isinstance(item, dict) and item.get("id"):
+                        models.append(str(item["id"]))
+                    elif isinstance(item, str) and item.strip():
+                        models.append(item.strip())
+            return {"ok": True, "models": sorted(set(models)), "endpoint": url}
+        except Exception as exc:
+            return {"ok": False, "models": [], "endpoint": url, "error": str(exc)}
+
     def _call_freellm_chat(
         self,
         messages: List[Dict[str, Any]],

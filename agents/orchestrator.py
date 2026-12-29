@@ -73,6 +73,7 @@ class MultiAgentOrchestrator:
         self.last_run_at: str | None = None
         self.last_cycle_degraded: bool = False
         self.last_cycle_duration_ms: float = 0.0
+        self.consecutive_rate_limits: int = 0
 
         self.router = llm_router
         self.agent_statuses: Dict[str, Dict[str, Any]] = {
@@ -484,6 +485,7 @@ class MultiAgentOrchestrator:
             )
 
         self.last_error = None
+        self.consecutive_rate_limits = 0
         self.last_run_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.last_cycle_duration_ms = round((time.monotonic() - cycle_start) * 1000.0, 2)
         self._broadcast_state()
@@ -503,7 +505,20 @@ class MultiAgentOrchestrator:
             },
         )
 
-    async def _interruptible_sleep(self, seconds: int) -> None:
+    def _compute_error_backoff(self, error_text: str) -> tuple[int, bool]:
+        """Apply exponential backoff when upstream LLM providers return HTTP 429 / quota limits."""
+        low = (error_text or "").lower()
+        is_rate_limit = any(
+            marker in low for marker in ("429", "rate_limit", "rate limit", "key_quota", "too many requests")
+        )
+        if is_rate_limit:
+            self.consecutive_rate_limits += 1
+            wait_s = min(600, self.retry_seconds * (2 ** min(self.consecutive_rate_limits, 5)))
+            return wait_s, True
+        self.consecutive_rate_limits = 0
+        return self.retry_seconds, False
+
+    async def _interruptible_sleep(self, seconds: int, label: str = "Next multi-agent cycle") -> None:
         for remaining in range(seconds, 0, -1):
             if self.stop_event.is_set():
                 return
@@ -514,7 +529,7 @@ class MultiAgentOrchestrator:
                 if self.stop_event.is_set():
                     return
                 self.state = "running"
-            self._set_activity(f"Next multi-agent cycle in {remaining}s...")
+            self._set_activity(f"{label} in {remaining}s...")
             await asyncio.sleep(1)
 
     async def _loop(self) -> None:
@@ -541,14 +556,16 @@ class MultiAgentOrchestrator:
                 await self._interruptible_sleep(self.loop_delay_seconds)
             except Exception as exc:
                 self.last_error = str(exc)
-                logger.error(f"[Orchestrator] Cycle #{self.iteration} error: {exc}. Retrying in {self.retry_seconds}s...")
+                wait_seconds, is_rate_limit = self._compute_error_backoff(self.last_error)
+                label = "Rate-limited — cooling down" if is_rate_limit else "Retrying cycle"
+                logger.error(f"[Orchestrator] Cycle #{self.iteration} error: {exc}. Retrying in {wait_seconds}s...")
                 event_bus.emit(
                     event_type="error",
                     source="Orchestrator",
-                    message=f"Cycle #{self.iteration} error: {exc} (retrying in {self.retry_seconds}s)",
+                    message=f"Cycle #{self.iteration} error: {exc} (retrying in {wait_seconds}s)",
                     level="error",
                 )
-                await self._interruptible_sleep(self.retry_seconds)
+                await self._interruptible_sleep(wait_seconds, label=label)
 
         self.state = "stopped"
         for status in self.agent_statuses.values():
