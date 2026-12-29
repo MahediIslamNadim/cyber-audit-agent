@@ -50,9 +50,11 @@ from action_executor import (
     propose_high_risk_action,
 )
 from agents.orchestrator import MultiAgentOrchestrator
+from redteam_playbooks import RedTeamCampaignEngine, ScopeViolationError
 
 load_dotenv()
 orchestrator = MultiAgentOrchestrator()
+redteam_campaigns = RedTeamCampaignEngine()
 
 COPILOT_SYSTEM_PROMPT = """You are the Interactive Security Copilot for the Cybersecurity Multi-Agent Audit Platform.
 You have real-time visibility into the platform's deduplicated issues, learned bug patterns, recent audit reports, and server status.
@@ -93,6 +95,15 @@ class ProposeActionPayload(BaseModel):
 
 class IssueStatusPayload(BaseModel):
     status: str  # open | false_positive | resolved
+
+
+class RedTeamCampaignPayload(BaseModel):
+    playbook_id: str
+    target: str
+    authorized_scope: List[str]
+    dry_run: bool = True
+    operator_note: str = ""
+    observed_telemetry: Optional[List[str]] = None
 
 
 class CopilotChatPayload(BaseModel):
@@ -326,7 +337,7 @@ async def api_copilot_chat(
         )
         return {"ok": True, "reply": reply, "provider": provider}
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/api/export/sarif")
@@ -375,7 +386,7 @@ async def api_update_config(
     try:
         save_result = save_config_updates(payload)
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     llm_status = llm_router.reload()
     orchestrator.reload_config()
@@ -470,7 +481,7 @@ async def api_generate_patch(
             orchestrator._set_activity,
         )
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
     if not res.get("ok"):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=res.get("error", "Patch generation failed"))
@@ -511,7 +522,7 @@ async def api_create_rule(
         log_auth_event(user["username"], f"rules:add:{payload.id}", get_client_ip(request), "ok")
         return result
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 # --- Protected Telegram & Human-in-the-Loop Action Endpoints (Phase 5) ---
@@ -636,6 +647,65 @@ async def get_status(user: dict = Depends(require_auth)):
         "auth_logs": get_recent_auth_logs(limit=12),
         "findings": get_recent_findings(limit=30),
     }
+
+
+# --- RT-7: Red Team Adversary Emulation Playbooks & Campaign Orchestrator ---
+
+@app.get("/api/redteam/playbooks")
+async def list_redteam_playbooks(user: dict = Depends(require_auth)):
+    playbooks = redteam_campaigns.list_playbooks()
+    return {"playbooks": playbooks, "count": len(playbooks)}
+
+
+@app.post("/api/redteam/campaigns")
+async def create_redteam_campaign(
+    payload: RedTeamCampaignPayload,
+    request: Request,
+    user: dict = Depends(require_auth),
+):
+    ip = get_client_ip(request)
+    try:
+        campaign = redteam_campaigns.run_campaign(
+            playbook_id=payload.playbook_id,
+            target=payload.target,
+            authorized_scope=payload.authorized_scope,
+            dry_run=payload.dry_run,
+            operator_note=payload.operator_note,
+            observed_telemetry=payload.observed_telemetry,
+            event_bus=event_bus,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ScopeViolationError as exc:
+        log_auth_event(
+            username=user.get("sub", "admin"),
+            action=f"redteam_scope_blocked:{payload.target}",
+            ip_address=ip,
+            status="blocked",
+        )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    log_auth_event(
+        username=user.get("sub", "admin"),
+        action=f"redteam_campaign:{payload.playbook_id}:{campaign['campaign_id']}",
+        ip_address=ip,
+        status="simulated" if payload.dry_run else "completed",
+    )
+    return {"status": "ok", "campaign": campaign}
+
+
+@app.get("/api/redteam/campaigns")
+async def list_redteam_campaigns(limit: int = 25, user: dict = Depends(require_auth)):
+    campaigns = redteam_campaigns.list_campaigns(limit=limit)
+    return {"campaigns": campaigns, "count": len(campaigns)}
+
+
+@app.get("/api/redteam/campaigns/{campaign_id}")
+async def get_redteam_campaign(campaign_id: str, user: dict = Depends(require_auth)):
+    campaign = redteam_campaigns.get_campaign(campaign_id)
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Red team campaign not found")
+    return {"campaign": campaign}
 
 
 # --- Protected WebSocket Live Stream ---
