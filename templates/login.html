@@ -3,136 +3,265 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Login — Cybersecurity Multi-Agent Audit Platform</title>
+  <meta name="description" content="Cyber Audit Agent — Security Operations Console" />
+  <title>Sign In — Cyber Audit Agent</title>
   <style>
     :root {
-      --bg: #0b1020;
-      --card: #121933;
-      --border: #243055;
-      --text: #e6ecff;
-      --muted: #93a3c7;
-      --blue: #3b82f6;
-      --red: #ef4444;
+      --bg: #0c0d10;
+      --surface: #14161b;
+      --surface-2: #1a1d24;
+      --hover: #21252f;
+      --border: #232730;
+      --border-strong: #323744;
+      --text: #ededef;
+      --text-secondary: #a1a7b3;
+      --muted: #6b7280;
+      --primary-bg: #f3f4f6;
+      --primary-text: #0c0d10;
+      --primary-hover: #ffffff;
+      --focus: #3b82f6;
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.1);
+      --danger-border: rgba(239, 68, 68, 0.3);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
     body {
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
       background: var(--bg);
       color: var(--text);
       min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .card {
+      width: 100%;
+      max-width: 384px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 28px 26px 24px;
+    }
+
+    .brand {
       display: flex;
       align-items: center;
-      justify-content: center;
-      padding: 20px;
+      gap: 12px;
+      padding-bottom: 20px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
     }
-    .login-card {
-      width: 100%;
-      max-width: 400px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 28px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+
+    .logo {
+      width: 34px;
+      height: 34px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      color: var(--text);
+      flex-shrink: 0;
     }
-    h1 { font-size: 1.35rem; margin-bottom: 6px; }
-    .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 22px; }
-    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+
+    .brand h1 {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text);
+    }
+
+    .brand p {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    .alert {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      border-left: 3px solid var(--danger);
+      color: #fca5a5;
+      font-size: 12.5px;
+      margin-bottom: 16px;
+      line-height: 1.45;
+    }
+
+    .alert.show { display: block; }
+
+    .field { margin-bottom: 14px; }
+
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 6px;
+    }
+
+    .input-wrap { position: relative; }
+
     input {
       width: 100%;
-      padding: 11px 12px;
-      margin-bottom: 16px;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: #090e1d;
+      padding: 9px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
       color: var(--text);
-      font-size: 0.95rem;
+      font-size: 13.5px;
       outline: none;
+      transition: border-color 0.12s;
     }
-    input:focus { border-color: var(--blue); }
-    button {
-      width: 100%;
-      padding: 11px;
+
+    input::placeholder { color: var(--muted); }
+
+    input:focus {
+      border-color: var(--focus);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.22);
+    }
+
+    .toggle-pw {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      background: transparent;
       border: none;
-      border-radius: 8px;
-      background: var(--blue);
-      color: #fff;
-      font-weight: 700;
-      font-size: 0.96rem;
-      cursor: pointer;
-    }
-    button:hover { opacity: 0.92; }
-    button:disabled { opacity: 0.6; cursor: not-allowed; }
-    .error-box {
-      display: none;
-      background: rgba(239, 68, 68, 0.16);
-      border: 1px solid var(--red);
-      color: #fca5a5;
-      padding: 10px 12px;
-      border-radius: 8px;
-      font-size: 0.86rem;
-      margin-bottom: 16px;
-    }
-    .footer-note {
-      margin-top: 18px;
-      font-size: 0.78rem;
       color: var(--muted);
-      text-align: center;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 4px;
+    }
+
+    .toggle-pw:hover { color: var(--text); background: var(--surface-2); }
+
+    button.submit {
+      width: 100%;
+      margin-top: 6px;
+      padding: 10px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--primary-bg);
+      background: var(--primary-bg);
+      color: var(--primary-text);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, opacity 0.12s;
+    }
+
+    button.submit:hover { background: var(--primary-hover); }
+    button.submit:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .foot {
+      margin-top: 20px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 11.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tag {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--surface-2);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
     }
   </style>
 </head>
 <body>
-  <div class="login-card">
-    <h1>Cybersecurity AI Agent</h1>
-    <div class="sub">Sign in with your admin credentials to access the live audit dashboard.</div>
+  <main class="card">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L4 5v6c0 5.25 3.4 9.74 8 11 4.6-1.26 8-5.75 8-11V5l-8-3z"/>
+          <path d="M9.5 12l1.75 1.75L15 10"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Cyber Audit Agent</h1>
+        <p>Security Operations Console</p>
+      </div>
+    </div>
 
-    <div id="errorBox" class="error-box"></div>
+    <div id="errorBox" class="alert" role="alert"></div>
 
-    <form id="loginForm">
-      <label for="username">Username</label>
-      <input id="username" name="username" type="text" autocomplete="username" required autofocus />
+    <form id="loginForm" autocomplete="on">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" value="admin" required autocomplete="username" />
+      </div>
 
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" autocomplete="current-password" required />
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="input-wrap">
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="Enter admin password" />
+          <button type="button" class="toggle-pw" id="togglePw">Show</button>
+        </div>
+      </div>
 
-      <button id="submitBtn" type="submit">Sign In</button>
+      <button type="submit" class="submit" id="submitBtn">Sign In to Console</button>
     </form>
 
-    <div class="footer-note">Protected by PBKDF2-SHA256 + JWT HttpOnly Session + Rate Limiting</div>
-  </div>
+    <div class="foot">
+      <span>JWT &middot; PBKDF2-SHA256</span>
+      <span class="tag">CONSOLE</span>
+    </div>
+  </main>
 
   <script>
     const form = document.getElementById("loginForm");
     const errBox = document.getElementById("errorBox");
-    const btn = document.getElementById("submitBtn");
+    const submitBtn = document.getElementById("submitBtn");
+    const pwInput = document.getElementById("password");
+    const togglePw = document.getElementById("togglePw");
+
+    togglePw.addEventListener("click", () => {
+      const show = pwInput.type === "password";
+      pwInput.type = show ? "text" : "password";
+      togglePw.textContent = show ? "Hide" : "Show";
+    });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      errBox.style.display = "none";
-      btn.disabled = true;
-      btn.textContent = "Signing in...";
-
+      errBox.classList.remove("show");
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Authenticating...";
       try {
         const res = await fetch("/api/auth/login", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             username: document.getElementById("username").value.trim(),
-            password: document.getElementById("password").value
-          })
+            password: pwInput.value,
+          }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          errBox.textContent = data.detail || "Login failed.";
-          errBox.style.display = "block";
-          btn.disabled = false;
-          btn.textContent = "Sign In";
-          return;
+          throw new Error(data.detail || "Authentication failed.");
         }
         window.location.href = "/";
       } catch (err) {
-        errBox.textContent = "Network error. Please try again.";
-        errBox.style.display = "block";
-        btn.disabled = false;
-        btn.textContent = "Sign In";
+        errBox.textContent = err.message || "Unable to sign in.";
+        errBox.classList.add("show");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In to Console";
       }
     });
   </script>
